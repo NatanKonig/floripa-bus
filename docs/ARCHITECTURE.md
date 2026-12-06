@@ -8,9 +8,9 @@
 | Fato medido (06/12/2026)                                  | Consequência                                           |
 | --------------------------------------------------------- | ------------------------------------------------------- |
 | Não existe endpoint "todos os ônibus"                   | `vehicles` exige `trip_id` (400 sem ele)            |
-| 189 linhas × ~2 sentidos ≈ **~380 requisições** | custo escala com **sentidos**, não com ônibus   |
+| 189 linhas, **471 sentidos** (tripIds) = **471 requisições** por volta | custo escala com **sentidos**, não com ônibus   |
 | ~0,45 s por requisição                                  | volta sequencial ≈ 4–5 min (o `collector.py`)       |
-| Polling educado: orçamento de **~4 req/s**         | 380 sentidos a cada 30 s (13 req/s) **não cabe** |
+| Polling educado: orçamento de **~4 req/s**         | 471 sentidos a cada 30 s (16 req/s) **não cabe** |
 
 Conclusão: a cidade inteira não cabe em 30 s com força bruta. O coletor precisa
 **escolher o que perguntar**: sentido com ônibus rodando é consultado com
@@ -130,8 +130,8 @@ erDiagram
     route ||--o{ route_direction : "tem sentidos"
     route_direction ||--o{ poll : "foi consultado"
     route_direction ||--o{ vehicle_position : "posições"
-    route_direction ||--o{ service : "tabelas horárias"
-    service ||--o{ scheduled_departure : "partidas"
+    route ||--o{ scheduled_departure : "partidas por sentido"
+    service ||--o{ scheduled_departure : "calendário"
 
     route {
         bigint route_id PK "id Mobilibus"
@@ -141,25 +141,28 @@ erDiagram
         timestamptz updated_at
     }
     route_direction {
-        bigint trip_id PK "na API, 'trip' = sentido"
+        bigint trip_id PK "na API, 'trip' = sentido ou variante dele"
         bigint route_id FK
         smallint direction_id
         text headsign
         timestamptz updated_at
     }
     service {
-        bigint service_id PK "id Mobilibus; muda a cada versão"
-        bigint trip_id FK
+        bigint service_id PK "calendário do sistema todo; novo a cada versão"
         text description "ex: Dias Úteis - Convencional (23-11-2026)"
         boolean[] weekdays "7 posições, domingo primeiro"
         date valid_from "extraído da descrição; null se não parsear"
         timestamptz first_seen_at
     }
     scheduled_departure {
+        bigint route_id PK,FK
+        smallint direction_id PK
         bigint service_id PK,FK
-        time departure_time PK "dep"
-        time arrival_time "arr"
+        interval departure_time PK "dep; pode passar de 24h"
+        interval arrival_time "arr"
         boolean wheelchair_accessible "wa"
+        timestamptz first_seen_at
+        timestamptz last_seen_at "atualizado a cada recarga do catálogo"
     }
     poll {
         timestamptz polled_at "hypertable"
@@ -177,7 +180,7 @@ erDiagram
         smallint heading
         integer delay_seconds
         smallint percent_travelled
-        time scheduled_start "startTime da viagem"
+        interval scheduled_start "startTime da viagem"
         timestamptz fetched_at
     }
 ```
@@ -186,13 +189,18 @@ erDiagram
   compressão após 7 dias.
 - `poll`: hypertable por `polled_at`, ~300 k linhas/dia, comprime muito bem
   (quase tudo é `vehicle_count = 0`).
-- `service` / `scheduled_departure`: o **programado**. São só inseridos, nunca
-  atualizados. Cada versão da tabela horária tem `service_id` próprio, então o
-  histórico do que estava programado se preserva sozinho. Volume pequeno
-  (~189 linhas × ~7 tabelas × ~60 partidas ≈ 80 k linhas no total).
+- `service` / `scheduled_departure`: o **programado**. `service` é um
+  **calendário do sistema todo**: existem só 10, compartilhados por todas as
+  linhas (medido em 06/12/2026). Tabela horária nova = calendário novo, então
+  nada é sobrescrito e o histórico se preserva sozinho. As partidas pertencem
+  ao **sentido** (`route_id`, `direction_id`), não ao `trip_id`: 11 linhas têm
+  2 trips (variantes) no mesmo sentido. `last_seen_at` revela partidas
+  removidas sem troca de calendário. Volume: ~42 mil partidas.
+- Horários programados são `interval`, não `time`: a API usa horas ≥ 24
+  (432 partidas, até "25:xx") para a madrugada do mesmo dia de operação.
 - **Ligação realizado ↔ programado:** `vehicle_position.scheduled_start` (o
-  `startTime` da API) = `scheduled_departure.departure_time` da tabela vigente
-  naquele dia. Partida programada sem nenhuma posição correspondente, num
+  `startTime` da API) = `scheduled_departure.departure_time` do mesmo sentido
+  (via `route_direction`) no calendário vigente naquele dia. Partida programada sem nenhuma posição correspondente, num
   período em que o `poll` prova que estávamos consultando, é candidata a viagem fantasma.
 - Fase 2 acrescenta `stop` e o trajeto da linha (OSM). Fase 3 acrescenta
   agregados contínuos (pontualidade por linha/hora).
@@ -303,7 +311,7 @@ para distinguir "viagem não rodou" de "coletor fora" ou "GPS desligado".
 
 **D7. Linguagem da API: em aberto até a fase 4.** O padrão sugerido é Go (stdlib
 `net/http` já faz roteamento), para consolidar o aprendizado. A alternativa é
-FastAPI, linguagem que já domino. Decidir quando chegar lá (YAGNI).
+FastAPI, framework que já domino. Decidir quando chegar lá (YAGNI).
 
 **D8. Programado vem da própria API e é versionado por inserção.** O
 `timetable` já traz as partidas por tipo de dia, então o scraping do site do
@@ -315,7 +323,7 @@ API e não bloqueiam a coleta.
 
 - Qual tabela vale num dia? Hipótese: a de maior `valid_from` ≤ data, entre as
   que têm aquele dia da semana. Feriados provavelmente usam "Domingos". Conferir.
-- Partida "00:05" no sábado pertence à noite de sexta (dia operacional) ou ao sábado?
+- Com horas ≥ 24 existindo, por que o sábado ainda tem "00:05"? Provável: partida do próprio sábado de madrugada. Conferir com dados ao vivo.
 
 - Quantos sentidos ficam ativos no pico (seg 7–8 h)? Isso define se 4 req/s chega a ~30 s de resolução.
 - De quanto em quanto tempo o GPS do ônibus atualiza `positionTime`? Consultar mais rápido que isso é desperdício.
