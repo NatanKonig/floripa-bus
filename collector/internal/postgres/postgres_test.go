@@ -1,0 +1,134 @@
+package postgres
+
+import (
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/NatanKonig/floripa-bus/collector/internal/domain"
+)
+
+// newTestPool conecta no banco de teste, aplica as migrações e limpa as
+// tabelas. Sem TEST_DATABASE_URL (ex: CI sem banco) os testes são pulados.
+func newTestPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL não definida; rode `make up` e `make test`")
+	}
+
+	pool, err := Open(t.Context(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	if _, err := Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(t.Context(),
+		"TRUNCATE vehicle_position, poll, scheduled_departure, service, route_direction, route")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+func queryInt(t *testing.T, pool *pgxpool.Pool, sql string) int {
+	t.Helper()
+	var value int
+	if err := pool.QueryRow(t.Context(), sql).Scan(&value); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return value
+}
+
+func TestMigrateIsIdempotent(t *testing.T) {
+	pool := newTestPool(t)
+
+	applied, err := Migrate(t.Context(), pool)
+	if err != nil || applied != 0 {
+		t.Errorf("Migrate() again = %d, %v; want 0 applied", applied, err)
+	}
+}
+
+func TestSaveTimetable(t *testing.T) {
+	pool := newTestPool(t)
+	repository := NewCatalogRepository(pool)
+	validFrom := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
+
+	timetable := domain.Timetable{
+		Directions: []domain.Direction{{TripID: 10, RouteID: 1, DirectionID: 0, Headsign: "Centro"}},
+		Services: []domain.Service{{
+			ID: 100, Description: "Dias Úteis (23-11-2026)", ValidFrom: &validFrom,
+			Weekdays: [7]bool{false, true, true, true, true, true, false},
+		}},
+		Departures: []domain.ScheduledDeparture{{
+			RouteID: 1, DirectionID: 0, ServiceID: 100,
+			Departure: 25*time.Hour + 10*time.Minute, Arrival: 25*time.Hour + 50*time.Minute,
+		}},
+	}
+
+	if err := repository.SaveRoutes(t.Context(), []domain.Route{{ID: 1, ShortName: "138"}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := repository.SaveTimetable(t.Context(), timetable); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := queryInt(t, pool, "SELECT count(*) FROM scheduled_departure"); got != 1 {
+		t.Errorf("salvar 2 vezes gerou %d partidas, want 1", got)
+	}
+	if got := queryInt(t, pool,
+		"SELECT count(*) FROM scheduled_departure WHERE departure_time = '25:10:00' AND last_seen_at > first_seen_at"); got != 1 {
+		t.Errorf("partida 25:10 com last_seen_at renovado: %d, want 1", got)
+	}
+	if got := queryInt(t, pool,
+		"SELECT count(*) FROM service WHERE valid_from = '2026-11-23' AND weekdays[2] AND NOT weekdays[1]"); got != 1 {
+		t.Errorf("calendário com valid_from e dias da semana: %d, want 1", got)
+	}
+}
+
+func TestSaveObservations(t *testing.T) {
+	pool := newTestPool(t)
+	repository := NewObservationRepository(pool)
+	now := time.Now().Truncate(time.Second)
+
+	polls := []domain.Poll{
+		{PolledAt: now, TripID: 10, HTTPStatus: 200, VehicleCount: 1, Latency: 450 * time.Millisecond},
+		{PolledAt: now, TripID: 11, HTTPStatus: 0, VehicleCount: 0},
+	}
+	position := domain.VehiclePosition{
+		VehicleID: "23357", PositionAt: now, FetchedAt: now, TripID: 10, RouteID: 1,
+		Latitude: -27.602233, Longitude: -48.547975, Heading: 140, DelaySeconds: -26,
+		PercentTravelled: 6, ScheduledStart: 17*time.Hour + 40*time.Minute,
+	}
+
+	inserted, err := repository.Save(t.Context(), polls, []domain.VehiclePosition{position, position})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inserted != 1 {
+		t.Errorf("Save() inserted = %d, want 1 (a segunda é duplicata)", inserted)
+	}
+
+	inserted, err = repository.Save(t.Context(), nil, []domain.VehiclePosition{position})
+	if err != nil || inserted != 0 {
+		t.Errorf("Save() da mesma posição = %d, %v; want 0 inserted", inserted, err)
+	}
+
+	if got := queryInt(t, pool, "SELECT count(*) FROM poll"); got != 2 {
+		t.Errorf("count(poll) = %d, want 2", got)
+	}
+	if got := queryInt(t, pool, `
+		SELECT count(*) FROM vehicle_position
+		WHERE scheduled_start = '17:40:00'
+		  AND abs(ST_Y(location::geometry) - -27.602233) < 1e-6
+		  AND abs(ST_X(location::geometry) - -48.547975) < 1e-6`); got != 1 {
+		t.Errorf("posição com coordenadas e partida corretas: %d, want 1", got)
+	}
+}

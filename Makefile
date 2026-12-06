@@ -1,7 +1,8 @@
 # Todos os alvos rodam a partir da raiz do repositório.
 # O código Go fica em collector/; os alvos de Go entram nele.
 
-GOOSE := go run github.com/pressly/goose/v3/cmd/goose@v3.26.0
+GOOSE := go run github.com/pressly/goose/v3/cmd/goose@v3.30.2
+TEST_DATABASE_URL ?= postgres://floripa:floripa@localhost:5432/floripa_bus_test?sslmode=disable
 
 .PHONY: up down log psql run test lint format migration
 
@@ -20,8 +21,8 @@ psql: ## abre um console SQL no banco local
 run: ## roda o coletor localmente (requer `make up`)
 	@cd collector && go run ./cmd/collector
 
-test: ## roda todos os testes com o detector de race condition
-	@cd collector && go test -race ./...
+test: ## roda todos os testes; os de banco exigem `make up`
+	@cd collector && TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -race ./...
 
 lint: ## checa formatação e regras do golangci-lint
 	@cd collector && golangci-lint run ./...
