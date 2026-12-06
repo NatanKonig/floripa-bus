@@ -1,0 +1,34 @@
+# Todos os alvos rodam a partir da raiz do repositório.
+# O código Go fica em collector/; os alvos de Go entram nele.
+
+GOOSE := go run github.com/pressly/goose/v3/cmd/goose@v3.26.0
+
+.PHONY: up down log psql run test lint format migration
+
+up: ## sobe o Postgres (TimescaleDB + PostGIS) em segundo plano
+	@docker compose up -d postgres
+
+down: ## derruba os containers (os dados ficam no volume)
+	@docker compose down
+
+log: ## acompanha os logs dos containers
+	@docker compose logs -f
+
+psql: ## abre um console SQL no banco local
+	@docker compose exec postgres psql -U floripa -d floripa_bus
+
+run: ## roda o coletor localmente (requer `make up`)
+	@cd collector && go run ./cmd/collector
+
+test: ## roda todos os testes com o detector de race condition
+	@cd collector && go test -race ./...
+
+lint: ## checa formatação e regras do golangci-lint
+	@cd collector && golangci-lint run ./...
+
+format: ## formata o código (gofmt + goimports)
+	@cd collector && golangci-lint fmt ./...
+
+migration: ## cria uma migração: make migration TITLE=create_something
+	@test -n "$(TITLE)" || (echo "Informe o título: make migration TITLE=create_something" && exit 1)
+	@cd collector && $(GOOSE) -dir migrations create $(TITLE) sql

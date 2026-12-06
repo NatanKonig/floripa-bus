@@ -1,0 +1,29 @@
+services:
+  postgres:
+    image: timescale/timescaledb-ha:pg17
+    environment:
+      POSTGRES_USER: floripa
+      POSTGRES_PASSWORD: floripa
+      POSTGRES_DB: floripa_bus
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/home/postgres/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U floripa -d floripa_bus"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  collector:
+    build: ./collector
+    environment:
+      DATABASE_URL: postgres://floripa:floripa@postgres:5432/floripa_bus?sslmode=disable
+      HEALTHCHECK_URL: ${HEALTHCHECK_URL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
