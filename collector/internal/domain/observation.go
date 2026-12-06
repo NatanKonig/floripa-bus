@@ -1,0 +1,27 @@
+package domain
+
+import "time"
+
+// Poll registra toda consulta à API, inclusive vazias e com erro: é a prova
+// de que estávamos coletando naquele momento (D5).
+type Poll struct {
+	PolledAt     time.Time
+	TripID       int64
+	HTTPStatus   int // 0 quando não houve resposta (timeout, falha de rede)
+	VehicleCount int
+	Latency      time.Duration
+}
+
+type VehiclePosition struct {
+	VehicleID        string
+	PositionAt       time.Time
+	FetchedAt        time.Time
+	TripID           int64
+	RouteID          int64
+	Latitude         float64
+	Longitude        float64
+	Heading          int
+	DelaySeconds     int // negativo = adiantado
+	PercentTravelled int
+	ScheduledStart   time.Duration
+}
