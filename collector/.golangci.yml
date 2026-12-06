@@ -17,6 +17,8 @@ linters:
       # Comentário só onde é necessário; não exigir doc em todo exportado.
       - linters: [revive]
         text: "^exported:"
+      - linters: [gosec]
+        path: _test\.go
 
 formatters:
   enable:

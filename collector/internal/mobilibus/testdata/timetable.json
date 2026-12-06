@@ -1,0 +1,237 @@
+[
+ {
+  "routeId": 517296,
+  "shortName": "291",
+  "longName": "Circular Canasvieiras / Praia Brava",
+  "desc": "",
+  "type": 3,
+  "color": "#EB5757",
+  "textColor": "#FFFFFF",
+  "ac": false,
+  "price": 7.7,
+  "timetable": {
+   "directions": [
+    {
+     "directionId": 0,
+     "desc": "Esc. Virgílio Várzea",
+     "services": [
+      {
+       "serviceId": 489690,
+       "desc": "Dias Úteis - Convencional (10-02-2026)",
+       "days": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+       ],
+       "departures": [
+        {
+         "dep": "06:50",
+         "arr": "07:18",
+         "wa": 1,
+         "seq": 1
+        }
+       ]
+      },
+      {
+       "serviceId": 615394,
+       "desc": "Dias Úteis - Convencional (29-06-2026)",
+       "days": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+       ],
+       "departures": [
+        {
+         "dep": "06:50",
+         "arr": "07:18",
+         "wa": 1,
+         "seq": 1
+        }
+       ]
+      },
+      {
+       "serviceId": 632909,
+       "desc": "Dias Úteis - Convencional (03-08-2026)",
+       "days": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+       ],
+       "departures": [
+        {
+         "dep": "06:50",
+         "arr": "07:18",
+         "wa": 1,
+         "seq": 1
+        }
+       ]
+      },
+      {
+       "serviceId": 700449,
+       "desc": "Dias Úteis - Convencional (23-11-2026)",
+       "days": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+       ],
+       "departures": [
+        {
+         "dep": "06:50",
+         "arr": "07:18",
+         "wa": 1,
+         "seq": 1
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "directionId": 1,
+     "desc": "Praia Brava",
+     "services": [
+      {
+       "serviceId": 489690,
+       "desc": "Dias Úteis - Convencional (10-02-2026)",
+       "days": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+       ],
+       "departures": [
+        {
+         "dep": "12:20",
+         "arr": "12:49",
+         "wa": 1,
+         "seq": 2
+        },
+        {
+         "dep": "17:50",
+         "arr": "18:19",
+         "wa": 1,
+         "seq": 2
+        }
+       ]
+      },
+      {
+       "serviceId": 615394,
+       "desc": "Dias Úteis - Convencional (29-06-2026)",
+       "days": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+       ],
+       "departures": [
+        {
+         "dep": "12:20",
+         "arr": "12:49",
+         "wa": 1,
+         "seq": 2
+        },
+        {
+         "dep": "17:50",
+         "arr": "18:19",
+         "wa": 1,
+         "seq": 2
+        }
+       ]
+      },
+      {
+       "serviceId": 632909,
+       "desc": "Dias Úteis - Convencional (03-08-2026)",
+       "days": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+       ],
+       "departures": [
+        {
+         "dep": "12:20",
+         "arr": "12:49",
+         "wa": 1,
+         "seq": 2
+        },
+        {
+         "dep": "17:50",
+         "arr": "18:19",
+         "wa": 1,
+         "seq": 2
+        }
+       ]
+      },
+      {
+       "serviceId": 700449,
+       "desc": "Dias Úteis - Convencional (23-11-2026)",
+       "days": [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false
+       ],
+       "departures": [
+        {
+         "dep": "12:20",
+         "arr": "12:49",
+         "wa": 1,
+         "seq": 2
+        },
+        {
+         "dep": "17:55",
+         "arr": "18:24",
+         "wa": 1,
+         "seq": 2
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "trips": [
+    {
+     "tripId": 2378204,
+     "tripDesc": "Praia Brava",
+     "shortName": "Canasvieiras",
+     "directionId": 1,
+     "seq": 2
+    },
+    {
+     "tripId": 2378205,
+     "tripDesc": "Canasvieiras",
+     "shortName": "Praia Brava",
+     "directionId": 0,
+     "seq": 1
+    }
+   ]
+  }
+ }
+]

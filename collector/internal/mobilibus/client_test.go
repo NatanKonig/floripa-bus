@@ -1,0 +1,158 @@
+package mobilibus
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/NatanKonig/floripa-bus/collector/internal/domain"
+)
+
+const testProjectID = 332
+
+// newTestClient sobe um servidor HTTP falso que responde body no path
+// esperado e confere os parâmetros da query.
+func newTestClient(t *testing.T, wantPath string, wantQuery map[string]string, status int, body []byte) *Client {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != wantPath {
+			t.Errorf("path = %s, want %s", request.URL.Path, wantPath)
+		}
+		if got := request.URL.Query().Get("project_id"); got != "332" {
+			t.Errorf("project_id = %q, want 332", got)
+		}
+		for key, want := range wantQuery {
+			if got := request.URL.Query().Get(key); got != want {
+				t.Errorf("%s = %q, want %q", key, got, want)
+			}
+		}
+		writer.WriteHeader(status)
+		_, _ = writer.Write(body)
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := NewClient(server.URL, testProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+func readTestdata(t *testing.T, name string) []byte {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return content
+}
+
+func TestRoutes(t *testing.T) {
+	client := newTestClient(t, "/routes", nil, http.StatusOK, readTestdata(t, "routes.json"))
+
+	got, err := client.Routes(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := domain.Route{ID: 38007, ShortName: "138", LongName: "Volta ao Morro Sul via Lauro Linhares", Color: "#ffc100"}
+	if len(got) != 2 || got[0] != want {
+		t.Errorf("Routes() = %+v, want 2 routes starting with %+v", got, want)
+	}
+}
+
+func TestTimetable(t *testing.T) {
+	client := newTestClient(t, "/timetable", map[string]string{"route_id": "517296"}, http.StatusOK, readTestdata(t, "timetable.json"))
+
+	got, err := client.Timetable(t.Context(), 517296)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantDirection := domain.Direction{TripID: 2378204, RouteID: 517296, DirectionID: 1, Headsign: "Praia Brava"}
+	if len(got.Directions) != 2 || got.Directions[0] != wantDirection {
+		t.Errorf("Directions = %+v, want 2 starting with %+v", got.Directions, wantDirection)
+	}
+
+	// Os dois sentidos usam os mesmos 4 calendários: não podem vir duplicados.
+	if len(got.Services) != 4 {
+		t.Errorf("len(Services) = %d, want 4", len(got.Services))
+	}
+	if service := got.Services[0]; service.ID != 489690 || service.ValidFrom == nil || !service.Weekdays[time.Monday] || service.Weekdays[time.Sunday] {
+		t.Errorf("Services[0] = %+v, want 489690 valid on weekdays only, with ValidFrom", service)
+	}
+
+	wantDeparture := domain.ScheduledDeparture{
+		RouteID:              517296,
+		DirectionID:          0,
+		ServiceID:            489690,
+		Departure:            6*time.Hour + 50*time.Minute,
+		Arrival:              7*time.Hour + 18*time.Minute,
+		WheelchairAccessible: true,
+	}
+	if len(got.Departures) != 12 || got.Departures[0] != wantDeparture {
+		t.Errorf("Departures = %+v, want 12 starting with %+v", got.Departures, wantDeparture)
+	}
+}
+
+func TestVehicles(t *testing.T) {
+	direction := domain.Direction{TripID: 120459, RouteID: 38007, DirectionID: 1}
+	client := newTestClient(t, "/vehicles", map[string]string{"trip_id": "120459"}, http.StatusOK, readTestdata(t, "vehicles.json"))
+
+	got, err := client.Vehicles(t.Context(), direction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("len(Vehicles) = %d, want 3", len(got))
+	}
+
+	first := got[0]
+	if first.VehicleID != "23357" || first.TripID != 120459 || first.RouteID != 38007 ||
+		first.Latitude != -27.602233 || first.Longitude != -48.547975 || first.Heading != 140 ||
+		first.DelaySeconds != -26 || first.PercentTravelled != 6 || first.ScheduledStart != 17*time.Hour+40*time.Minute {
+		t.Errorf("Vehicles()[0] = %+v, want fields copied from the fixture", first)
+	}
+	if local := first.PositionAt.In(client.location); local.Hour() != 17 || local.Minute() != 45 || local.Second() != 17 {
+		t.Errorf("PositionAt = %v, want 17:45:17 local", local)
+	}
+}
+
+func TestVehiclesSkipsInvalidPositions(t *testing.T) {
+	body := []byte(`[
+		{"vehicleId":"1","positionTime":"invalid","startTime":"17:40"},
+		{"vehicleId":"2","positionTime":"17:45:17","startTime":"17:40"}
+	]`)
+	client := newTestClient(t, "/vehicles", nil, http.StatusOK, body)
+
+	got, err := client.Vehicles(t.Context(), domain.Direction{TripID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].VehicleID != "2" {
+		t.Errorf("Vehicles() = %+v, want only vehicle 2", got)
+	}
+}
+
+func TestVehiclesEmpty(t *testing.T) {
+	client := newTestClient(t, "/vehicles", nil, http.StatusOK, []byte(`[]`))
+
+	got, err := client.Vehicles(t.Context(), domain.Direction{TripID: 1})
+	if err != nil || len(got) != 0 {
+		t.Errorf("Vehicles() = %v, %v; want empty and no error", got, err)
+	}
+}
+
+func TestStatusError(t *testing.T) {
+	client := newTestClient(t, "/vehicles", nil, http.StatusBadRequest, []byte(`{"error":"A valid trip is required"}`))
+
+	_, err := client.Vehicles(t.Context(), domain.Direction{TripID: 1})
+
+	var statusError *StatusError
+	if !errors.As(err, &statusError) || statusError.StatusCode != http.StatusBadRequest {
+		t.Errorf("error = %v, want *StatusError with status 400", err)
+	}
+}

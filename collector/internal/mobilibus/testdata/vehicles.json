@@ -1,0 +1,35 @@
+[
+ {
+  "vehicleId": "23357",
+  "positionTime": "17:45:17",
+  "lat": -27.602233,
+  "lng": -48.547975,
+  "percTravelled": 6,
+  "heading": 140,
+  "startTime": "17:40",
+  "delay": -26,
+  "seq": 2
+ },
+ {
+  "vehicleId": "34443",
+  "positionTime": "17:45:22",
+  "lat": -27.573856,
+  "lng": -48.535108,
+  "percTravelled": 73,
+  "heading": 240,
+  "startTime": "17:10",
+  "delay": 100,
+  "seq": 41
+ },
+ {
+  "vehicleId": "50427",
+  "positionTime": "17:45:44",
+  "lat": -27.599939,
+  "lng": -48.552808,
+  "percTravelled": 2,
+  "heading": 120,
+  "startTime": "17:10",
+  "delay": 2002,
+  "seq": 2
+ }
+]

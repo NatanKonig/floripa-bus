@@ -1,0 +1,24 @@
+[
+ {
+  "routeId": 38007,
+  "agencyId": 1566,
+  "shortName": "138",
+  "longName": "Volta ao Morro Sul via Lauro Linhares",
+  "desc": "",
+  "type": 3,
+  "color": "#ffc100",
+  "textColor": "#000000",
+  "price": 7.7
+ },
+ {
+  "routeId": 517296,
+  "agencyId": 1566,
+  "shortName": "291",
+  "longName": "Circular Canasvieiras / Praia Brava",
+  "desc": "",
+  "type": 3,
+  "color": "#EB5757",
+  "textColor": "#FFFFFF",
+  "price": 7.7
+ }
+]
