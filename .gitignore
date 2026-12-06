@@ -1,0 +1,9 @@
+# dados coletados: nunca vão para o git
+data/
+# protótipo local
+collector.py
+# segredos e notas locais
+.env
+*.local.md
+# binários
+bin/
