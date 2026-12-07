@@ -36,8 +36,6 @@ func (client *Client) Vehicles(ctx context.Context, direction domain.Direction) 
 	for _, vehicle := range response {
 		positionClock, positionErr := domain.ParseClock(vehicle.PositionTime)
 		scheduledStart, startErr := domain.ParseClock(vehicle.StartTime)
-		// O banco recusa coordenada fora da faixa, e a recusa travaria o lote
-		// inteiro de gravação: por isso ela é descartada aqui.
 		validCoordinates := vehicle.Latitude >= -90 && vehicle.Latitude <= 90 &&
 			vehicle.Longitude >= -180 && vehicle.Longitude <= 180
 		if positionErr != nil || startErr != nil || !validCoordinates {

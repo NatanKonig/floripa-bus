@@ -15,9 +15,8 @@ type Poll struct {
 	Latency      time.Duration
 }
 
-// ResponseError é devolvido quando a API respondeu, mas a resposta não serve:
-// status diferente de 200 ou corpo que não é o JSON esperado. Separa "a API
-// respondeu mal" de "não houve resposta" no registro das consultas.
+// ResponseError é devolvido quando a API responde com status diferente de 200
+// ou com um corpo que não é o JSON esperado.
 type ResponseError struct {
 	Path       string
 	StatusCode int
