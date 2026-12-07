@@ -21,6 +21,7 @@ services:
     environment:
       DATABASE_URL: postgres://floripa:floripa@postgres:5432/floripa_bus?sslmode=disable
       HEALTHCHECK_URL: ${HEALTHCHECK_URL:-}
+    stop_grace_period: 40s
     depends_on:
       postgres:
         condition: service_healthy
