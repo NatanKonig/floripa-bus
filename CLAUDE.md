@@ -45,7 +45,7 @@ Endpoints confirmados (todos com `?project_id=332`):
 | `GET /api/timetable?project_id=332&route_id=<id>`   | tabela + `timetable.trips[]` = sentidos (tripId por directionId)     |
 | `GET /api/vehicles?project_id=332&trip_id=<tripId>` | **ônibus ao vivo daquele sentido** (`[]` se nenhum)           |
 | `GET /api/trip-details?project_id=332&trip_id=<id>` | trajeto (`shape`, encoded polyline) + paradas em ordem (`stops[]`: stopId, name, lat, lng, `int` = s desde a partida) |
-| `GET /api/alerts?project_id=332`                    | alertas/desvios (padrão GTFS: cause/effect/affectedEntities.routeIds) |
+| `GET /api/alerts?project_id=332`                    | alertas/desvios (padrão GTFS: cause/effect/affectedEntities.routeIds; `activeFrom`/`activeTo` em epoch ms). Gravado a cada 5 min (D11) |
 
 Não usados: `GET /api/stops` devolve 500 e `GET /api/stops-in-view` devolve 400
 (parâmetros desconhecidos). Paradas e trajetos vêm do `trip-details` (D10).
@@ -64,11 +64,14 @@ hora local. O coletor usa o `vehicles`, que manda só HH:MM:SS.
 - `delay` = **atraso em SEGUNDOS** (negativo = adiantado). Confirmado: capturamos
   um ônibus com delay 2093 (~35 min atrasado) e 2% do trajeto feito.
 - `percTravelled` = % do trajeto; `heading` = graus (girar ícone/3D)
-- `seq` = posição do ônibus na sequência de paradas do sentido (gravado em `stop_sequence`)
+- `seq` = **próxima parada** do ônibus, na mesma numeração de `route_direction_stop` (gravado em `stop_sequence`)
+- `delay` **não é confiável** (já veio −70 min com 99% do trajeto): a pontualidade é calculada por nós
 
 Fatos medidos (dez/2026): ~2,4 mil+ paradas, 471 sentidos (tripIds), 10 calendários (`serviceId`
-é calendário do sistema todo, não da linha), 41.746 partidas, horários
-programados até "25:xx". 11 linhas têm 2 tripIds no mesmo sentido (variantes).
+é calendário do sistema todo, não da linha), 41.746 partidas; partidas até
+23:59 e chegadas até "25:00". 11 linhas têm 2 tripIds no mesmo sentido (variantes).
+A API devolve **todas as versões** de tabela horária: o calendário vigente é, por
+linha e família, o maior `valid_from` ≤ data (ARCHITECTURE.md §5.1).
 
 ## Coletor Go (`collector/`)
 

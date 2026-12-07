@@ -50,6 +50,7 @@ Três princípios que guiam tudo:
 | 1    | Deploy Oracle + alerta                                 | Docker             | **próximo (v1.1)**           |
 | 1    | Programado: partidas por sentido (vem no `timetable`) | Go                | **feito (v1, local)**            |
 | 2    | Paradas e trajetos (`trip-details` da API)            | Go                 | **feito (local)**  |
+| 2    | Alertas do operador (`alerts`, a cada 5 min)          | Go                 | **feito (local)**  |
 | 3    | Análises: viagens, fantasmas, pontualidade, bunching  | SQL + Go           | depois             |
 | 4    | API pública + front three.js                          | a decidir (ver D7) | depois             |
 
@@ -70,6 +71,7 @@ sequenceDiagram
     Cat->>API: routes + timetable de cada linha
     Cat->>DB: linhas, sentidos e tabelas horárias novas (só insere)
     Cat->>Sch: lista de sentidos (trip_id)
+    Cat->>API: em segundo plano: trip-details de cada sentido; alerts a cada 5 min
     loop sempre
         Sch->>Sch: pega o sentido com próxima consulta mais antiga
         Sch->>W: (respeitando limite global de req/s)
@@ -133,6 +135,7 @@ erDiagram
     service ||--o{ scheduled_departure : "calendário"
     route_direction ||--o{ route_direction_stop : "paradas em ordem"
     stop ||--o{ route_direction_stop : "visitada por"
+    route }o--o{ alert : "route_ids"
 
     route {
         bigint route_id PK "id Mobilibus"
@@ -180,6 +183,18 @@ erDiagram
         timestamptz first_seen_at
         timestamptz last_seen_at "atualizado a cada recarga do catálogo"
     }
+    alert {
+        bigint alert_id PK "id Mobilibus"
+        text cause "padrão GTFS, ex: OTHER_CAUSE"
+        text effect "ex: DETOUR, MODIFIED_SERVICE"
+        text title
+        text description
+        bigint[] route_ids "linhas afetadas"
+        timestamptz active_from
+        timestamptz active_to "null = sem fim"
+        timestamptz first_seen_at
+        timestamptz last_seen_at "até quando esteve publicado"
+    }
     poll {
         timestamptz polled_at "hypertable"
         bigint trip_id
@@ -197,7 +212,7 @@ erDiagram
         integer delay_seconds
         smallint percent_travelled
         interval scheduled_start "startTime da viagem"
-        smallint stop_sequence "seq: posição na sequência de paradas"
+        smallint stop_sequence "seq: próxima parada"
         timestamptz fetched_at
     }
 ```
@@ -213,14 +228,44 @@ erDiagram
   ao **sentido** (`route_id`, `direction_id`), não ao `trip_id`: 11 linhas têm
   2 trips (variantes) no mesmo sentido. `last_seen_at` revela partidas
   removidas sem troca de calendário. Volume: ~42 mil partidas.
-- Horários programados são `interval`, não `time`: a API usa horas ≥ 24
-  (432 partidas, até "25:xx") para a madrugada do mesmo dia de operação.
+- Horários programados são `interval`, não `time`: as partidas vão até 23:59,
+  mas as chegadas passam de 24 h (até "25:00") na madrugada do mesmo dia de operação.
 - **Ligação realizado ↔ programado:** `vehicle_position.scheduled_start` (o
   `startTime` da API) = `scheduled_departure.departure_time` do mesmo sentido
   (via `route_direction`) no calendário vigente naquele dia. Partida programada sem nenhuma posição correspondente, num
   período em que o `poll` prova que estávamos consultando, é candidata a viagem fantasma.
-- Fase 2 acrescenta `stop` e o trajeto da linha (OSM). Fase 3 acrescenta
-  agregados contínuos (pontualidade por linha/hora).
+- `stop_sequence` da posição é a **próxima parada**, na mesma numeração de
+  `route_direction_stop` (em 188 de 192 posições o ônibus está entre a parada
+  `seq − 1` e a `seq`).
+- `alert`: o conteúdo é atualizado a cada consulta; `last_seen_at` parado
+  indica que o alerta saiu do ar. Explica viagens que não rodaram ou rodaram desviadas.
+- Fase 3 acrescenta agregados contínuos (pontualidade por linha/hora).
+
+### 5.1 Qualidade dos dados (auditoria de 06/12/2026)
+
+Conferido e correto: 100% das consultas com status 200 (latência média 179 ms);
+nenhuma posição fora da Grande Florianópolis ou no futuro; atraso do feed
+(`fetched_at − position_at`) com mediana de 26 s e p99 de 61 s; `scheduled_start`
+casa com uma partida programada em 160 de 160 viagens; paradas sem duplicatas,
+todas a menos de 100 m do trajeto; offsets por parada sempre crescentes, e a
+duração do itinerário bate com partida → chegada em 289 de 294 sentidos
+(diferença mediana de 32 s); `route_ids` dos alertas existem em `route`.
+
+Regras para as análises (fase 3):
+
+- **Calendário vigente.** A API devolve todas as versões de tabela horária:
+  163 linhas têm mais de um "Dias Úteis - Convencional", e 14 ainda usam a de
+  18/08/2026. Vale, por linha e por família (descrição sem a data), o maior
+  `valid_from` ≤ data. Validado num domingo: as 160 viagens observadas casam com
+  "Domingos - Convencional (29-11-2026)". Somar todas as versões multiplica o
+  programado por ~5.
+- **Feriados não vêm na API.** A fase 3 precisa de uma tabela de feriados.
+- **O `delay` da API não é confiável:** −4.192 s (70 min adiantado) com 99% do
+  trajeto feito. A pontualidade é calculada por nós, com o offset programado de
+  cada parada e o GPS. O `delay` fica gravado só para comparação.
+- **Troca de viagem.** Ao terminar uma viagem, o mesmo `vehicle_id` aparece no
+  sentido seguinte, às vezes no mesmo minuto. A chave única guarda o primeiro
+  registro do ponto.
 
 Backup: `pg_dump` diário para o Object Storage da Oracle (free tier).
 
@@ -249,7 +294,7 @@ O `domain` não importa ninguém.
 
 | Num backend Python/FastAPI                                 | No floripa-bus (Go)                                                                         |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| classe de serviço com `run()` e passos `_privados()` | `type Service struct` com `Run(ctx)` e métodos minúsculos (minúsculo = privado)      |
+| classe de serviço com `run()` e passos `_privados()` | `type Collector struct` com `Run(ctx)` e métodos minúsculos (minúsculo = privado)    |
 | repositórios via `Depends()` / container de DI          | **interface pequena definida por quem usa** + injeção no construtor em `main`     |
 | exceção customizada com `code`/`message`, `raise`  | erro é **valor de retorno**: `if err != nil { return fmt.Errorf("...: %w", err) }` |
 | `except NotFoundError`                                   | `errors.Is(err, domain.ErrNotFound)` / `errors.As`                                      |
@@ -265,13 +310,16 @@ O `domain` não importa ninguém.
 Como um serviço deve ficar (o `Run` lê como lista de passos):
 
 ```go
-// Run executa o ciclo de vida do coletor até o ctx ser cancelado.
-func (s *Service) Run(ctx context.Context) error {
-    if err := s.loadCatalog(ctx); err != nil {
+func (collector *Collector) Run(ctx context.Context) error {
+    directions, err := collector.loadCatalog(ctx)
+    if err != nil {
         return fmt.Errorf("carregar catálogo: %w", err)
     }
-    s.startWorkers(ctx)
-    return s.dispatchUntilDone(ctx)
+    collector.schedule(directions)
+    // ... sobe o writer, os workers e as tarefas de segundo plano
+    collector.dispatchUntilDone(ctx)
+    // ... espera tudo terminar e grava o pendente
+    return nil
 }
 ```
 
@@ -354,13 +402,17 @@ período. Sequência de paradas segue a regra de D8 (`last_seen_at`). O trajeto 
 sobrescrito: não precisamos de histórico de trajeto por enquanto. Validação
 (06/12/2026): mediana de 3,2 m entre o GPS do ônibus e o trajeto do sentido.
 
+**D11. Alertas do operador são gravados.** `GET /alerts` a cada 5 min (288
+requisições/dia, pelo mesmo limitador). Alertas são efêmeros: o que não for
+gravado na hora se perde, e eles separam "a viagem não rodou" de "rodou
+desviada" ou "o serviço mudou". Conteúdo atualizado por upsert; `last_seen_at`
+mostra até quando o alerta ficou publicado. `affectedEntities.stops` sempre veio
+vazio e não é gravado até aparecer.
+
 ## Perguntas em aberto (medir, não chutar)
 
-- Qual tabela vale num dia? Hipótese: a de maior `valid_from` ≤ data, entre as
-  que têm aquele dia da semana. Feriados provavelmente usam "Domingos". Conferir.
-- Com horas ≥ 24 existindo, por que o sábado ainda tem "00:05"? Provável: partida do próprio sábado de madrugada. Conferir com dados ao vivo.
-
+- Feriado usa qual calendário? A API não informa; conferir com dados de um feriado.
 - Quantos sentidos ficam ativos no pico (seg 7–8 h)? Isso define se 4 req/s chega a ~30 s de resolução.
 - De quanto em quanto tempo o GPS do ônibus atualiza `positionTime`? Consultar mais rápido que isso é desperdício.
-- O `seq` do veículo é a última parada passada ou a próxima?
-- O `vehicleId` muda de sentido ao fim da viagem? (afeta a reconstrução de viagens na fase 3)
+- O GPS de quem não aparece no feed está desligado ou o ônibus não saiu? Sem
+  isso, "não rodou" ≠ "rodou com GPS desligado" (ver CLAUDE.md, cuidados).
