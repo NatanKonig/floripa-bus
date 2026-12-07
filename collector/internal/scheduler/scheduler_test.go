@@ -1,0 +1,171 @@
+package scheduler
+
+import (
+	"container/heap"
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/NatanKonig/floripa-bus/collector/internal/config"
+	"github.com/NatanKonig/floripa-bus/collector/internal/domain"
+)
+
+const (
+	activeTripID = 10
+	idleTripID   = 20
+)
+
+// fakeAPI tem uma linha com dois sentidos: um sempre com ônibus, outro sempre vazio.
+type fakeAPI struct {
+	mutex sync.Mutex
+	calls map[int64]int
+}
+
+func (api *fakeAPI) Routes(context.Context) ([]domain.Route, error) {
+	return []domain.Route{{ID: 1, ShortName: "138"}}, nil
+}
+
+func (api *fakeAPI) Timetable(context.Context, int64) (domain.Timetable, error) {
+	return domain.Timetable{Directions: []domain.Direction{
+		{TripID: activeTripID, RouteID: 1, DirectionID: 0},
+		{TripID: idleTripID, RouteID: 1, DirectionID: 1},
+	}}, nil
+}
+
+func (api *fakeAPI) Vehicles(_ context.Context, direction domain.Direction) ([]domain.VehiclePosition, error) {
+	api.mutex.Lock()
+	api.calls[direction.TripID]++
+	api.mutex.Unlock()
+
+	if direction.TripID != activeTripID {
+		return nil, nil
+	}
+	return []domain.VehiclePosition{{VehicleID: "1", TripID: direction.TripID, PositionAt: time.Now()}}, nil
+}
+
+func (api *fakeAPI) callsFor(tripID int64) int {
+	api.mutex.Lock()
+	defer api.mutex.Unlock()
+	return api.calls[tripID]
+}
+
+type fakeCatalogStore struct{}
+
+func (fakeCatalogStore) SaveRoutes(context.Context, []domain.Route) error      { return nil }
+func (fakeCatalogStore) SaveTimetable(context.Context, domain.Timetable) error { return nil }
+
+// fakeObservationStore falha as primeiras failures gravações, como um banco fora do ar.
+type fakeObservationStore struct {
+	mutex     sync.Mutex
+	failures  int
+	polls     []domain.Poll
+	positions []domain.VehiclePosition
+}
+
+func (store *fakeObservationStore) Save(_ context.Context, polls []domain.Poll, positions []domain.VehiclePosition) (int64, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	if store.failures > 0 {
+		store.failures--
+		return 0, errors.New("banco indisponível")
+	}
+	store.polls = append(store.polls, polls...)
+	store.positions = append(store.positions, positions...)
+	return int64(len(positions)), nil
+}
+
+func testSettings() config.Config {
+	return config.Config{
+		RequestsPerSecond: 1000,
+		Workers:           2,
+		ActiveInterval:    10 * time.Millisecond,
+		IdleMin:           50 * time.Millisecond,
+		IdleMax:           100 * time.Millisecond,
+		CatalogRefresh:    time.Hour,
+	}
+}
+
+func runFor(t *testing.T, service *Service, duration time.Duration) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), duration)
+	defer cancel()
+	if err := service.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunPollsActiveDirectionsMoreOften(t *testing.T) {
+	api := &fakeAPI{calls: map[int64]int{}}
+	store := &fakeObservationStore{}
+	service := New(api, fakeCatalogStore{}, store, testSettings())
+	service.flushInterval = 20 * time.Millisecond
+
+	runFor(t, service, 500*time.Millisecond)
+
+	active, idle := api.callsFor(activeTripID), api.callsFor(idleTripID)
+	if active < 3*idle {
+		t.Errorf("consultas: ativo = %d, vazio = %d; want ativo bem mais frequente", active, idle)
+	}
+	if idle < 2 {
+		t.Errorf("sentido vazio consultado %d vezes, want ao menos 2 (nunca é abandonado)", idle)
+	}
+
+	// Consultas interrompidas pelo desligamento não são gravadas: no máximo uma por worker.
+	if saved, made := len(store.polls), active+idle; saved < made-service.settings.Workers || saved > made {
+		t.Errorf("polls gravados = %d, consultas feitas = %d", saved, made)
+	}
+}
+
+func TestRunKeepsObservationsWhileDatabaseIsDown(t *testing.T) {
+	api := &fakeAPI{calls: map[int64]int{}}
+	store := &fakeObservationStore{failures: 5}
+	service := New(api, fakeCatalogStore{}, store, testSettings())
+	service.flushInterval = 20 * time.Millisecond
+
+	runFor(t, service, 400*time.Millisecond)
+
+	made := api.callsFor(activeTripID) + api.callsFor(idleTripID)
+	if saved := len(store.polls); saved < made-service.settings.Workers {
+		t.Errorf("polls gravados = %d de %d consultas; nada deveria se perder com o banco voltando", saved, made)
+	}
+}
+
+func TestNextInterval(t *testing.T) {
+	settings := config.Config{ActiveInterval: 20 * time.Second, IdleMin: time.Minute, IdleMax: 5 * time.Minute}
+	testCases := []struct {
+		name         string
+		vehicleCount int
+		emptyStreak  int
+		want         time.Duration
+	}{
+		{"com ônibus", 2, 0, 20 * time.Second},
+		{"primeira vez vazio", 0, 1, time.Minute},
+		{"segunda vez vazio", 0, 2, 2 * time.Minute},
+		{"terceira vez vazio", 0, 3, 4 * time.Minute},
+		{"teto", 0, 4, 5 * time.Minute},
+		{"muito tempo vazio", 0, 100, 5 * time.Minute},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := nextInterval(testCase.vehicleCount, testCase.emptyStreak, settings); got != testCase.want {
+				t.Errorf("nextInterval(%d, %d) = %v, want %v", testCase.vehicleCount, testCase.emptyStreak, got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestDirectionQueueOrder(t *testing.T) {
+	now := time.Now()
+	var queue directionQueue
+	for _, offset := range []time.Duration{3 * time.Second, time.Second, 2 * time.Second} {
+		heap.Push(&queue, &directionState{nextPollAt: now.Add(offset)})
+	}
+
+	for _, want := range []time.Duration{time.Second, 2 * time.Second, 3 * time.Second} {
+		if got := heap.Pop(&queue).(*directionState).nextPollAt.Sub(now); got != want {
+			t.Errorf("Pop() = +%v, want +%v", got, want)
+		}
+	}
+}
