@@ -46,15 +46,14 @@ Três princípios que guiam tudo:
 
 | Fase | Componente                                             | Linguagem          | Status             |
 | ---- | ------------------------------------------------------ | ------------------ | ------------------ |
-| 1    | `collector/`: coleta 24/7                            | Go                 | **próximo** |
-| 1    | Deploy Oracle + alerta                                 | Docker             | próximo           |
-| 1    | Programado: partidas por sentido (vem no `timetable`) | Go                | próximo            |
+| 1    | `collector/`: coleta 24/7                            | Go                 | **feito (v1, local)** |
+| 1    | Deploy Oracle + alerta                                 | Docker             | **próximo (v1.1)**           |
+| 1    | Programado: partidas por sentido (vem no `timetable`) | Go                | **feito (v1, local)**            |
 | 2    | Paradas e trajetos (OSM; GTFS via LAI se sair)        | Go                 | depois             |
 | 3    | Análises: viagens, fantasmas, pontualidade, bunching  | SQL + Go           | depois             |
 | 4    | API pública + front three.js                          | a decidir (ver D7) | depois             |
 
-`collector.py` é o **protótipo**. Ele valida a API e é aposentado quando o
-coletor Go estiver rodando em produção.
+`collector.py` foi o **protótipo** que validou a API; o coletor Go o substituiu.
 
 ## 4. O coletor (fase 1)
 

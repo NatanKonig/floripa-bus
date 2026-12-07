@@ -22,9 +22,9 @@ sistema. O foco do projeto **não** é ser mais um app de ônibus, e sim
 Público-alvo: recrutadores e tech leads, e também a imprensa local (NSC, ND+),
 para quem os dados precisam ser verificáveis e acompanhados de metodologia.
 
-Stack pretendida: coletor em **Go** (performance/resiliência) na Oracle Cloud
-24/7; análise/map-matching em Go ou Rust (benchmark vs. Python); Postgres +
-PostGIS/TimescaleDB; API em FastAPI + WebSocket; front 3D em three.js.
+Stack: coletor em **Go** (feito, v1 local); Postgres + TimescaleDB + PostGIS;
+deploy na Oracle Cloud 24/7 (próximo); análise em SQL/Go (Rust só com
+benchmark que justifique); API (linguagem em aberto, D7) e front 3D em three.js.
 
 **Arquitetura e decisões: `docs/ARCHITECTURE.md`.** Ler antes de mudar
 estrutura; decisão nova entra lá (seção Decisões) antes do código. Padrão de
@@ -65,20 +65,44 @@ OpenTripPlanner.
   um ônibus com delay 2093 (~35 min atrasado) e 2% do trajeto feito.
 - `percTravelled` = % do trajeto; `heading` = graus (girar ícone/3D)
 
+Fatos medidos (dez/2026): 471 sentidos (tripIds), 10 calendários (`serviceId`
+é calendário do sistema todo, não da linha), 41.746 partidas, horários
+programados até "25:xx". 11 linhas têm 2 tripIds no mesmo sentido (variantes).
+
+## Coletor Go (`collector/`)
+
+```bash
+make up        # Postgres (TimescaleDB + PostGIS) via docker compose
+make run       # coletor; aplica migrações no boot, carrega catálogo (~50 s) e coleta
+make test      # go test -race; testes de banco usam floripa_bus_test (exige make up)
+make lint      # golangci-lint (gofmt + goimports + regras em collector/.golangci.yml)
+make psql      # console SQL do banco de desenvolvimento
+make migration TITLE=create_something
+```
+
+Camadas: `cmd/collector/main.go` (só monta) → `internal/scheduler` (núcleo:
+fila de prioridade, workers, limitador global, gravação em lote) →
+`internal/mobilibus` (cliente da API) e `internal/postgres` (GORM) →
+`internal/domain` (tipos e regras puras, não importa ninguém). Config em
+`internal/config` (env com defaults). Migrações em SQL (goose) em
+`collector/migrations/`, embutidas no binário.
+
+Convenções de código:
+- Comentário **só** quando explica o porquê não óbvio. Sem comentário didático.
+- **Sem abreviações** em nomes (`config`, `testCase`, `value`); exceções: `err`, `ctx`, `t`.
+- Testes ao lado do código (`*_test.go`), de tabela, com `got`/`want`; auxiliares com `t.Helper()`.
+- Comentários e docs em português; identificadores e commits em inglês.
+
 ### Protótipo (local, fora do git)
 
-- `collector.py` — protótipo em Python que validou a API (volta sequencial,
-  ~4–5 min por ciclo). Fica só local (`.gitignore`) até o coletor Go substituí-lo.
+- `collector.py` — protótipo em Python, substituído pelo coletor Go. Fica só local.
 - `data/` — amostras e coletas locais; nunca entram no git.
 
 ## Próximos passos (ordem sugerida)
 
-1. **Pôr o coletor 24/7 na Oracle Cloud** com health-check e alerta se cair —
-   cada hora parada é buraco no histórico que não volta. Banco é o único
-   armazenamento (sem bruto paralelo; ver D2 em `docs/ARCHITECTURE.md`).
-2. Programado: não é preciso scraping do site do Fênix. O `timetable` já traz as
-   partidas programadas por tipo de dia (`services[].departures[].dep/arr`),
-   e `vehicle.startTime` casa com `dep`. Ver D8 em `docs/ARCHITECTURE.md`.
+1. **v1.1: pôr o coletor 24/7 na Oracle Cloud** (docker compose + healthchecks.io
+   + backup diário). Cada hora parada é buraco no histórico que não volta.
+2. Paradas e trajetos (OSM) — fase 2.
 3. MVP publicável: viagens fantasmas + pontualidade, **com página de metodologia**.
 4. ETA próprio + benchmark contra o oficial. Depois equidade (IBGE) e timelapse 3D.
 
