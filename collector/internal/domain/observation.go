@@ -24,4 +24,5 @@ type VehiclePosition struct {
 	DelaySeconds     int // negativo = adiantado
 	PercentTravelled int
 	ScheduledStart   time.Duration
+	StopSequence     int // posição do ônibus na sequência de paradas do sentido
 }

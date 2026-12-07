@@ -43,6 +43,32 @@ type ScheduledDeparture struct {
 	WheelchairAccessible bool
 }
 
+// Stop é uma parada de ônibus, compartilhada por todos os sentidos que passam nela.
+type Stop struct {
+	ID        int64
+	Name      string
+	Latitude  float64
+	Longitude float64
+}
+
+// ItineraryStop é uma parada na sequência de um sentido. ScheduledOffset é o
+// tempo programado desde a partida até chegar nela.
+type ItineraryStop struct {
+	TripID          int64
+	Sequence        int
+	StopID          int64
+	ScheduledOffset time.Duration
+}
+
+// Itinerary é o trajeto de um sentido: o desenho (encoded polyline, formato
+// do Google Maps) e as paradas em ordem.
+type Itinerary struct {
+	TripID       int64
+	EncodedShape string
+	Stops        []Stop
+	Sequence     []ItineraryStop
+}
+
 // Timetable é o catálogo de uma linha: seus sentidos e as partidas programadas.
 type Timetable struct {
 	Directions []Direction

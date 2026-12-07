@@ -51,10 +51,28 @@ func (api *fakeAPI) callsFor(tripID int64) int {
 	return api.calls[tripID]
 }
 
-type fakeCatalogStore struct{}
+func (api *fakeAPI) TripDetails(_ context.Context, tripID int64) (domain.Itinerary, error) {
+	return domain.Itinerary{TripID: tripID, Sequence: []domain.ItineraryStop{{TripID: tripID, Sequence: 1, StopID: 1}}}, nil
+}
 
-func (fakeCatalogStore) SaveRoutes(context.Context, []domain.Route) error      { return nil }
-func (fakeCatalogStore) SaveTimetable(context.Context, domain.Timetable) error { return nil }
+type fakeCatalogStore struct {
+	mutex       sync.Mutex
+	itineraries map[int64]bool
+}
+
+func (*fakeCatalogStore) SaveRoutes(context.Context, []domain.Route) error      { return nil }
+func (*fakeCatalogStore) SaveTimetable(context.Context, domain.Timetable) error { return nil }
+
+func (store *fakeCatalogStore) SaveItinerary(_ context.Context, itinerary domain.Itinerary) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	store.itineraries[itinerary.TripID] = true
+	return nil
+}
+
+func newFakeCatalogStore() *fakeCatalogStore {
+	return &fakeCatalogStore{itineraries: map[int64]bool{}}
+}
 
 // fakeObservationStore falha as primeiras failures gravações, como um banco fora do ar.
 type fakeObservationStore struct {
@@ -99,7 +117,7 @@ func runFor(t *testing.T, service *Service, duration time.Duration) {
 func TestRunPollsActiveDirectionsMoreOften(t *testing.T) {
 	api := &fakeAPI{calls: map[int64]int{}}
 	store := &fakeObservationStore{}
-	service := New(api, fakeCatalogStore{}, store, testSettings())
+	service := New(api, newFakeCatalogStore(), store, testSettings())
 	service.flushInterval = 20 * time.Millisecond
 
 	runFor(t, service, 500*time.Millisecond)
@@ -121,7 +139,7 @@ func TestRunPollsActiveDirectionsMoreOften(t *testing.T) {
 func TestRunKeepsObservationsWhileDatabaseIsDown(t *testing.T) {
 	api := &fakeAPI{calls: map[int64]int{}}
 	store := &fakeObservationStore{failures: 5}
-	service := New(api, fakeCatalogStore{}, store, testSettings())
+	service := New(api, newFakeCatalogStore(), store, testSettings())
 	service.flushInterval = 20 * time.Millisecond
 
 	runFor(t, service, 400*time.Millisecond)
@@ -167,5 +185,22 @@ func TestDirectionQueueOrder(t *testing.T) {
 		if got := heap.Pop(&queue).(*directionState).nextPollAt.Sub(now); got != want {
 			t.Errorf("Pop() = +%v, want +%v", got, want)
 		}
+	}
+}
+
+func TestRunLoadsItinerariesWithoutBlockingPolls(t *testing.T) {
+	api := &fakeAPI{calls: map[int64]int{}}
+	catalogStore := newFakeCatalogStore()
+	service := New(api, catalogStore, &fakeObservationStore{}, testSettings())
+
+	runFor(t, service, 200*time.Millisecond)
+
+	catalogStore.mutex.Lock()
+	defer catalogStore.mutex.Unlock()
+	if !catalogStore.itineraries[activeTripID] || !catalogStore.itineraries[idleTripID] {
+		t.Errorf("itinerários salvos = %v, want os dois sentidos", catalogStore.itineraries)
+	}
+	if api.callsFor(activeTripID) == 0 {
+		t.Error("nenhuma posição consultada enquanto os itinerários carregavam")
 	}
 }

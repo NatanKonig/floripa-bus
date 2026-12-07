@@ -19,6 +19,7 @@ type vehicleResponse struct {
 	Heading          int     `json:"heading"`
 	StartTime        string  `json:"startTime"`
 	Delay            int     `json:"delay"`
+	StopSequence     int     `json:"seq"`
 }
 
 // Vehicles busca os ônibus ao vivo de um sentido. Uma lista vazia é uma
@@ -53,6 +54,7 @@ func (client *Client) Vehicles(ctx context.Context, direction domain.Direction) 
 			DelaySeconds:     vehicle.Delay,
 			PercentTravelled: vehicle.PercentTravelled,
 			ScheduledStart:   scheduledStart,
+			StopSequence:     vehicle.StopSequence,
 		})
 	}
 	return positions, nil

@@ -77,3 +77,54 @@ func (repository *CatalogRepository) SaveTimetable(ctx context.Context, timetabl
 		return nil
 	})
 }
+
+// SaveItinerary grava as paradas, a sequência delas no sentido e o trajeto,
+// numa transação. O trajeto vai direto na coluna para o upsert do
+// SaveTimetable não apagá-lo.
+func (repository *CatalogRepository) SaveItinerary(ctx context.Context, itinerary domain.Itinerary) error {
+	stops := make([]stop, 0, len(itinerary.Stops))
+	seen := map[int64]bool{}
+	for _, item := range itinerary.Stops {
+		if seen[item.ID] {
+			continue
+		}
+		seen[item.ID] = true
+		stops = append(stops, stop{
+			StopID: item.ID, Name: item.Name, Location: point{Latitude: item.Latitude, Longitude: item.Longitude},
+		})
+	}
+	sequence := make([]routeDirectionStop, 0, len(itinerary.Sequence))
+	for _, item := range itinerary.Sequence {
+		sequence = append(sequence, routeDirectionStop{
+			TripID: item.TripID, StopSequence: item.Sequence, StopID: item.StopID,
+			ScheduledOffset: interval(item.ScheduledOffset),
+		})
+	}
+
+	return repository.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		if len(stops) > 0 {
+			if err := transaction.Clauses(clause.OnConflict{UpdateAll: true}).Create(&stops).Error; err != nil {
+				return fmt.Errorf("salvar paradas: %w", err)
+			}
+		}
+		if len(sequence) > 0 {
+			renewLastSeen := clause.OnConflict{
+				Columns:   []clause.Column{{Name: "trip_id"}, {Name: "stop_sequence"}, {Name: "stop_id"}},
+				DoUpdates: clause.Assignments(map[string]any{"last_seen_at": gorm.Expr("now()")}),
+			}
+			if err := transaction.Clauses(renewLastSeen).Create(&sequence).Error; err != nil {
+				return fmt.Errorf("salvar sequência de paradas: %w", err)
+			}
+		}
+		if itinerary.EncodedShape != "" {
+			err := transaction.Model(&routeDirection{}).
+				Where("trip_id = ?", itinerary.TripID).
+				Update("shape", encodedLineString(itinerary.EncodedShape)).
+				Error
+			if err != nil {
+				return fmt.Errorf("salvar trajeto: %w", err)
+			}
+		}
+		return nil
+	})
+}

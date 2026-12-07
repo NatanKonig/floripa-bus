@@ -1,0 +1,71 @@
+{
+ "tripName": "Volta ao Morro Sul via Lauro Linhares",
+ "routeName": "138 - Volta ao Morro Sul via Lauro Linhares",
+ "shape": "vhmgD|bjgHqBx@GA[ECBEDCB?LFRJ?jH{Cn@C|@Wz@_A^sAE{A}@yAu@e@Ky@N{@pCyC|@oBvE}EnCqB|FgGj@EvErBpHHr@Ph@TzAt@~DhCxGf@dDxAb@jDp@|@xCFlBeAA_A_AiAGaBlAaDfBgDHgB|@sBfDmC~C_CCeAeAqAeEeFeBeBeAq@sAaBkC}AaA_AoDuCmMqRe@oB]kHT_AjDqIhEqDrDiFzAqArDwFrAoAfEgGJ_@SeAk@qAyEsEaBGoAi@gBsCsP}WiCqAWOSUWWKCKAGBEBCJ?F@FDHDFDN@NCl@cAv@oBvAqCpBkA`A_@^S^Q|@HjB`@`C?pAq@nBgFdFgBxAiA|@aAXgA@iC_A_CmAmNcIuBoAk@s@Gy@Aq@ReAfB{Cv@sAl@oDJI`Lh@JX\\@NIFQCSUSYBMZoAGwBIoBGm@E]EIMIKIYKIIAI@G@KDEHID[JSF_@H[LkHtAuKjBeCMWCMIIAGBEDID_@PqI`AyADe@Ny@p@_@Vw@R{@Ty@X}@n@o@aAe@s@g@q@QWIOIEQRURmAfAeA`Ai@d@KFKBWBk@Gk@Qe@MUASAe@AM@QDc@JOGUK}Bl@mBh@q@RO\\e@AKk@@Wt@?nBs@pBm@d@IN]TKXJHh@K\\SD_@EiAXwBp@m@Rc@TKd@k@^c@NWVHp@fB|A`DnC}@d@iAr@kBz@cJ~BiASoDiAYYM]OQ]CYJ]Jm@Ne@NqHfF[p@E\\Bb@RdB?hAQr@aAxBm@p@u@h@_BbAc@~@yApE{EvO?pA@bAj@bBb@dBhDlIJr@Cr@e@xB?bALj@xCdLp@lAt@l@nAl@pEn@|KfBpJtA`Gc@lDfFrDmC~JwCdC]rHGvEBpKb@pTx@rOjF`RrGnMX|EzBQtBsLfNgJvLqBz@mCjCGFGDGBKF",
+ "tzOffset": -3,
+ "services": [
+  {
+   "name": "Dias Úteis - Convencional (01-12-2025)",
+   "days": [
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false
+   ],
+   "departures": [
+    "05:10",
+    "05:40"
+   ]
+  }
+ ],
+ "stops": [
+  {
+   "stopId": 13386890,
+   "lat": -27.59835309,
+   "lng": -48.55357163,
+   "name": "TICEN - Plataforma A - Box 6 e 8",
+   "int": 0,
+   "wait": 0
+  },
+  {
+   "stopId": 920523,
+   "lat": -27.60225592,
+   "lng": -48.54787708,
+   "name": "Rua Doutor Álvaro Millen da Silveira",
+   "int": 168,
+   "wait": 0
+  },
+  {
+   "stopId": 920372,
+   "lat": -27.60532137,
+   "lng": -48.54707053,
+   "name": "Avenida Governador Gustavo Richard, 1143",
+   "int": 232,
+   "wait": 0
+  },
+  {
+   "stopId": 15234713,
+   "lat": -27.59911704,
+   "lng": -48.55318379,
+   "name": "TICEN - Desembarque A2",
+   "int": 2831,
+   "wait": 0
+  }
+ ],
+ "vehicles": [
+  {
+   "vehicleId": "23357",
+   "positionTime": "2026-12-06T21:34:39.000Z",
+   "lat": -27.592392,
+   "lng": -48.521419,
+   "percTravelled": 52,
+   "heading": 348,
+   "startTime": "21:10",
+   "delay": -22,
+   "seq": 30
+  }
+ ]
+}

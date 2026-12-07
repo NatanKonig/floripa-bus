@@ -36,6 +36,7 @@ func (repository *ObservationRepository) Save(ctx context.Context, polls []domai
 			Location: point{Latitude: item.Latitude, Longitude: item.Longitude},
 			Heading:  item.Heading, DelaySeconds: item.DelaySeconds, PercentTravelled: item.PercentTravelled,
 			ScheduledStart: interval(item.ScheduledStart),
+			StopSequence:   item.StopSequence,
 		})
 	}
 

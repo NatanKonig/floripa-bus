@@ -23,11 +23,13 @@ type API interface {
 	Routes(ctx context.Context) ([]domain.Route, error)
 	Timetable(ctx context.Context, routeID int64) (domain.Timetable, error)
 	Vehicles(ctx context.Context, direction domain.Direction) ([]domain.VehiclePosition, error)
+	TripDetails(ctx context.Context, tripID int64) (domain.Itinerary, error)
 }
 
 type CatalogStore interface {
 	SaveRoutes(ctx context.Context, routes []domain.Route) error
 	SaveTimetable(ctx context.Context, timetable domain.Timetable) error
+	SaveItinerary(ctx context.Context, itinerary domain.Itinerary) error
 }
 
 type ObservationStore interface {
@@ -99,7 +101,7 @@ func (service *Service) Run(ctx context.Context) error {
 	for range service.settings.Workers {
 		workers.Go(func() { service.work(ctx) })
 	}
-	go service.refreshCatalogPeriodically(ctx)
+	go service.refreshCatalogPeriodically(ctx, directions)
 
 	service.dispatchUntilDone(ctx)
 
@@ -159,7 +161,12 @@ func (service *Service) schedule(directions []domain.Direction) {
 	}
 }
 
-func (service *Service) refreshCatalogPeriodically(ctx context.Context) {
+// refreshCatalogPeriodically carrega os itinerários logo no início (fora da
+// carga inicial, para a coleta de posições não esperar por eles) e depois
+// recarrega catálogo e itinerários a cada CATALOG_REFRESH.
+func (service *Service) refreshCatalogPeriodically(ctx context.Context, directions []domain.Direction) {
+	service.loadItineraries(ctx, directions)
+
 	ticker := time.NewTicker(service.settings.CatalogRefresh)
 	defer ticker.Stop()
 
@@ -168,18 +175,43 @@ func (service *Service) refreshCatalogPeriodically(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			directions, err := service.loadCatalog(ctx)
+			refreshed, err := service.loadCatalog(ctx)
 			if err != nil {
 				slog.Error("falha ao recarregar catálogo; mantendo o atual", "error", err)
 				continue
 			}
 			select {
-			case service.catalogUpdates <- directions:
+			case service.catalogUpdates <- refreshed:
 			case <-ctx.Done():
 				return
 			}
+			service.loadItineraries(ctx, refreshed)
 		}
 	}
+}
+
+func (service *Service) loadItineraries(ctx context.Context, directions []domain.Direction) {
+	saved, stopVisits := 0, 0
+	for _, direction := range directions {
+		if err := service.limiter.Wait(ctx); err != nil {
+			return
+		}
+		itinerary, err := service.api.TripDetails(ctx, direction.TripID)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Warn("itinerário indisponível", "trip_id", direction.TripID, "error", err)
+			continue
+		}
+		if err := service.catalogStore.SaveItinerary(ctx, itinerary); err != nil {
+			slog.Error("falha ao gravar itinerário", "trip_id", direction.TripID, "error", err)
+			continue
+		}
+		saved++
+		stopVisits += len(itinerary.Sequence)
+	}
+	slog.Info("itinerários carregados", "directions", saved, "of", len(directions), "stop_visits", stopVisits)
 }
 
 // dispatchUntilDone é o único dono da fila. Um canal nil desabilita o seu

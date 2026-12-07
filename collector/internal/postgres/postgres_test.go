@@ -27,7 +27,7 @@ func newTestDatabase(t *testing.T) *gorm.DB {
 	if _, err := Migrate(t.Context(), database); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.Exec("TRUNCATE vehicle_position, poll, scheduled_departure, service, route_direction, route").Error; err != nil {
+	if err := database.Exec("TRUNCATE vehicle_position, poll, route_direction_stop, stop, scheduled_departure, service, route_direction, route").Error; err != nil {
 		t.Fatal(err)
 	}
 	return database
@@ -102,7 +102,7 @@ func TestSaveObservations(t *testing.T) {
 	position := domain.VehiclePosition{
 		VehicleID: "23357", PositionAt: now, FetchedAt: now, TripID: 10, RouteID: 1,
 		Latitude: -27.602233, Longitude: -48.547975, Heading: 140, DelaySeconds: -26,
-		PercentTravelled: 6, ScheduledStart: 17*time.Hour + 40*time.Minute,
+		PercentTravelled: 6, ScheduledStart: 17*time.Hour + 40*time.Minute, StopSequence: 2,
 	}
 
 	inserted, err := repository.Save(t.Context(), polls, []domain.VehiclePosition{position, position})
@@ -123,9 +123,62 @@ func TestSaveObservations(t *testing.T) {
 	}
 	if got := queryInt(t, database, `
 		SELECT count(*) FROM vehicle_position
-		WHERE scheduled_start = '17:40:00'
+		WHERE scheduled_start = '17:40:00' AND stop_sequence = 2
 		  AND abs(ST_Y(location::geometry) - -27.602233) < 1e-6
 		  AND abs(ST_X(location::geometry) - -48.547975) < 1e-6`); got != 1 {
 		t.Errorf("posição com coordenadas e partida corretas: %d, want 1", got)
+	}
+}
+
+func TestSaveItinerary(t *testing.T) {
+	database := newTestDatabase(t)
+	repository := NewCatalogRepository(database)
+
+	if err := repository.SaveRoutes(t.Context(), []domain.Route{{ID: 1, ShortName: "138"}}); err != nil {
+		t.Fatal(err)
+	}
+	timetable := domain.Timetable{Directions: []domain.Direction{{TripID: 10, RouteID: 1, Headsign: "Centro"}}}
+	if err := repository.SaveTimetable(t.Context(), timetable); err != nil {
+		t.Fatal(err)
+	}
+
+	itinerary := domain.Itinerary{
+		TripID:       10,
+		EncodedShape: "_p~iF~ps|U_ulLnnqC_mqNvxq`@", // exemplo da documentação do Google: 3 pontos
+		Stops: []domain.Stop{
+			{ID: 100, Name: "Terminal", Latitude: -27.598, Longitude: -48.553},
+			{ID: 200, Name: "Ponto", Latitude: -27.602, Longitude: -48.547},
+			{ID: 100, Name: "Terminal", Latitude: -27.598, Longitude: -48.553}, // linha circular: volta ao início
+		},
+		Sequence: []domain.ItineraryStop{
+			{TripID: 10, Sequence: 1, StopID: 100, ScheduledOffset: 0},
+			{TripID: 10, Sequence: 2, StopID: 200, ScheduledOffset: 168 * time.Second},
+			{TripID: 10, Sequence: 3, StopID: 100, ScheduledOffset: 47 * time.Minute},
+		},
+	}
+	for range 2 {
+		if err := repository.SaveItinerary(t.Context(), itinerary); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Recarregar a tabela horária não pode apagar o trajeto.
+	if err := repository.SaveTimetable(t.Context(), timetable); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := queryInt(t, database, "SELECT count(*) FROM stop"); got != 2 {
+		t.Errorf("count(stop) = %d, want 2", got)
+	}
+	if got := queryInt(t, database,
+		"SELECT count(*) FROM route_direction_stop WHERE last_seen_at > first_seen_at"); got != 3 {
+		t.Errorf("sequência com last_seen_at renovado = %d, want 3", got)
+	}
+	if got := queryInt(t, database,
+		"SELECT ST_NPoints(shape::geometry) FROM route_direction WHERE trip_id = 10"); got != 3 {
+		t.Errorf("pontos do trajeto = %d, want 3", got)
+	}
+	if got := queryInt(t, database,
+		"SELECT count(*) FROM route_direction_stop WHERE stop_sequence = 3 AND scheduled_offset = '00:47:00'"); got != 1 {
+		t.Errorf("parada 3 com offset de 47 min = %d, want 1", got)
 	}
 }

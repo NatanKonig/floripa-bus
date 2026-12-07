@@ -113,11 +113,33 @@ func TestVehicles(t *testing.T) {
 	first := got[0]
 	if first.VehicleID != "23357" || first.TripID != 120459 || first.RouteID != 38007 ||
 		first.Latitude != -27.602233 || first.Longitude != -48.547975 || first.Heading != 140 ||
-		first.DelaySeconds != -26 || first.PercentTravelled != 6 || first.ScheduledStart != 17*time.Hour+40*time.Minute {
+		first.DelaySeconds != -26 || first.PercentTravelled != 6 || first.ScheduledStart != 17*time.Hour+40*time.Minute ||
+		first.StopSequence != 2 {
 		t.Errorf("Vehicles()[0] = %+v, want fields copied from the fixture", first)
 	}
 	if local := first.PositionAt.In(client.location); local.Hour() != 17 || local.Minute() != 45 || local.Second() != 17 {
 		t.Errorf("PositionAt = %v, want 17:45:17 local", local)
+	}
+}
+
+func TestTripDetails(t *testing.T) {
+	client := newTestClient(t, "/trip-details", map[string]string{"trip_id": "120459"}, http.StatusOK, readTestdata(t, "trip_details.json"))
+
+	got, err := client.TripDetails(t.Context(), 120459)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.TripID != 120459 || len(got.EncodedShape) < 100 {
+		t.Errorf("TripDetails() = trip %d, shape %d chars; want trip 120459 with the real shape", got.TripID, len(got.EncodedShape))
+	}
+	wantStop := domain.Stop{ID: 13386890, Name: "TICEN - Plataforma A - Box 6 e 8", Latitude: -27.59835309, Longitude: -48.55357163}
+	if len(got.Stops) != 4 || got.Stops[0] != wantStop {
+		t.Errorf("Stops = %+v, want 4 starting with %+v", got.Stops, wantStop)
+	}
+	wantLast := domain.ItineraryStop{TripID: 120459, Sequence: 4, StopID: 15234713, ScheduledOffset: 2831 * time.Second}
+	if len(got.Sequence) != 4 || got.Sequence[0].Sequence != 1 || got.Sequence[3] != wantLast {
+		t.Errorf("Sequence = %+v, want 1..4 ending with %+v", got.Sequence, wantLast)
 	}
 }
 

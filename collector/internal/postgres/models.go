@@ -44,6 +44,20 @@ type scheduledDeparture struct {
 	WheelchairAccessible bool
 }
 
+type stop struct {
+	StopID    int64 `gorm:"primaryKey"`
+	Name      string
+	Location  point
+	UpdatedAt time.Time
+}
+
+type routeDirectionStop struct {
+	TripID          int64 `gorm:"primaryKey"`
+	StopSequence    int   `gorm:"primaryKey"`
+	StopID          int64 `gorm:"primaryKey"`
+	ScheduledOffset interval
+}
+
 type poll struct {
 	PolledAt     time.Time
 	TripID       int64
@@ -63,6 +77,7 @@ type vehiclePosition struct {
 	DelaySeconds     int
 	PercentTravelled int
 	ScheduledStart   interval
+	StopSequence     int
 }
 
 // Tipos do Postgres que o GORM não conhece: cada um diz como virar valor SQL.
@@ -99,4 +114,10 @@ func (*point) Scan(any) error {
 // Value só existe para o GORM aceitar o tipo; a escrita real usa GormValue.
 func (point) Value() (driver.Value, error) {
 	return nil, errors.New("use GormValue")
+}
+
+type encodedLineString string
+
+func (value encodedLineString) GormValue(context.Context, *gorm.DB) clause.Expr {
+	return gorm.Expr("ST_LineFromEncodedPolyline(?)::geography", string(value))
 }
