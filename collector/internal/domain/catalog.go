@@ -75,3 +75,14 @@ type Timetable struct {
 	Services   []Service
 	Departures []ScheduledDeparture
 }
+
+type Alert struct {
+	ID          int64
+	Cause       string
+	Effect      string
+	Title       string
+	Description string
+	RouteIDs    []int64
+	ActiveFrom  time.Time
+	ActiveTo    *time.Time
+}

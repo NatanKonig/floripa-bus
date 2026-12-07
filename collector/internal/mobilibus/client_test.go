@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -196,5 +197,42 @@ func TestResponseError(t *testing.T) {
 				t.Errorf("erro = %v, esperado *domain.ResponseError com status %d", err, testCase.status)
 			}
 		})
+	}
+}
+
+func TestAlerts(t *testing.T) {
+	client := newTestClient(t, "/alerts", nil, http.StatusOK, readTestdata(t, "alerts.json"))
+
+	got, err := client.Alerts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("len(Alerts()) = %d, esperado 2", len(got))
+	}
+
+	first := got[0]
+	if first.ID != 16630 || first.Effect != "DETOUR" || first.Cause != "OTHER_CAUSE" ||
+		first.Title != "Desvio de itinerário-( V-174)" || !slices.Equal(first.RouteIDs, []int64{176151}) {
+		t.Errorf("Alerts()[0] = %+v, esperado os campos da fixture com o título sem espaço no fim", first)
+	}
+	if !first.ActiveFrom.Equal(time.UnixMilli(1796542141000)) || first.ActiveTo == nil || !first.ActiveTo.Equal(time.UnixMilli(1796714943000)) {
+		t.Errorf("vigência = %v até %v, esperado os instantes da fixture", first.ActiveFrom, first.ActiveTo)
+	}
+}
+
+func TestAlertsSkipsMalformedContent(t *testing.T) {
+	body := []byte(`[
+		{"alertId":1,"activeFrom":1796542141000,"content":{"PT":["PT"]}},
+		{"alertId":2,"activeFrom":1796542141000,"content":{"PT":["PT","Desvio","Texto",""]}}
+	]`)
+	client := newTestClient(t, "/alerts", nil, http.StatusOK, body)
+
+	got, err := client.Alerts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != 2 || got[0].ActiveTo != nil {
+		t.Errorf("Alerts() = %+v, esperado só o alerta 2, sem fim de vigência", got)
 	}
 }

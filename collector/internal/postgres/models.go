@@ -31,7 +31,7 @@ type routeDirection struct {
 type service struct {
 	ServiceID   int64 `gorm:"primaryKey"`
 	Description string
-	Weekdays    booleanArray
+	Weekdays    array[bool]
 	ValidFrom   *time.Time
 }
 
@@ -56,6 +56,17 @@ type routeDirectionStop struct {
 	StopSequence    int   `gorm:"primaryKey"`
 	StopID          int64 `gorm:"primaryKey"`
 	ScheduledOffset interval
+}
+
+type alert struct {
+	AlertID     int64 `gorm:"primaryKey"`
+	Cause       string
+	Effect      string
+	Title       string
+	Description string
+	RouteIDs    array[int64]
+	ActiveFrom  time.Time
+	ActiveTo    *time.Time
 }
 
 type poll struct {
@@ -88,9 +99,9 @@ func (value interval) Value() (driver.Value, error) {
 	return fmt.Sprintf("%d microseconds", time.Duration(value).Microseconds()), nil
 }
 
-type booleanArray []bool
+type array[T bool | int64] []T
 
-func (value booleanArray) Value() (driver.Value, error) {
+func (value array[T]) Value() (driver.Value, error) {
 	items := make([]string, len(value))
 	for index, item := range value {
 		items[index] = fmt.Sprint(item)

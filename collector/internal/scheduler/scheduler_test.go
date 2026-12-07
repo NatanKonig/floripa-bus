@@ -66,6 +66,10 @@ func (api *fakeAPI) totalCalls() int {
 	return total
 }
 
+func (api *fakeAPI) Alerts(context.Context) ([]domain.Alert, error) {
+	return []domain.Alert{{ID: 1, RouteIDs: []int64{1}}}, nil
+}
+
 func (api *fakeAPI) TripDetails(_ context.Context, tripID int64) (domain.Itinerary, error) {
 	return domain.Itinerary{TripID: tripID, Sequence: []domain.ItineraryStop{{TripID: tripID, Sequence: 1, StopID: 1}}}, nil
 }
@@ -74,6 +78,7 @@ func (api *fakeAPI) TripDetails(_ context.Context, tripID int64) (domain.Itinera
 type fakeCatalogStore struct {
 	mutex          sync.Mutex
 	itineraries    map[int64]bool
+	alerts         map[int64]bool
 	failingRouteID int64
 }
 
@@ -92,8 +97,17 @@ func (store *fakeCatalogStore) SaveItinerary(_ context.Context, itinerary domain
 	return nil
 }
 
+func (store *fakeCatalogStore) SaveAlerts(_ context.Context, alerts []domain.Alert) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	for _, alert := range alerts {
+		store.alerts[alert.ID] = true
+	}
+	return nil
+}
+
 func newFakeCatalogStore() *fakeCatalogStore {
-	return &fakeCatalogStore{itineraries: map[int64]bool{}}
+	return &fakeCatalogStore{itineraries: map[int64]bool{}, alerts: map[int64]bool{}}
 }
 
 // fakeObservationStore falha as primeiras failures gravações, como um banco fora do ar.
@@ -210,7 +224,7 @@ func TestDirectionQueueOrder(t *testing.T) {
 	}
 }
 
-func TestRunLoadsItinerariesWithoutBlockingPolls(t *testing.T) {
+func TestRunLoadsItinerariesAndAlertsWithoutBlockingPolls(t *testing.T) {
 	api := &fakeAPI{calls: map[int64]int{}}
 	catalogStore := newFakeCatalogStore()
 	collector := New(api, catalogStore, &fakeObservationStore{}, testSettings())
@@ -221,6 +235,9 @@ func TestRunLoadsItinerariesWithoutBlockingPolls(t *testing.T) {
 	defer catalogStore.mutex.Unlock()
 	if !catalogStore.itineraries[activeTripID] || !catalogStore.itineraries[idleTripID] {
 		t.Errorf("itinerários salvos = %v, esperado os dois sentidos", catalogStore.itineraries)
+	}
+	if !catalogStore.alerts[1] {
+		t.Errorf("alertas salvos = %v, esperado o alerta 1", catalogStore.alerts)
 	}
 	if api.callsFor(activeTripID) == 0 {
 		t.Error("consultas de posição = 0, esperado coletar enquanto os itinerários carregam")

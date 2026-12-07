@@ -128,3 +128,27 @@ func (repository *CatalogRepository) SaveItinerary(ctx context.Context, itinerar
 		return nil
 	})
 }
+
+func (repository *CatalogRepository) SaveAlerts(ctx context.Context, alerts []domain.Alert) error {
+	if len(alerts) == 0 {
+		return nil
+	}
+	rows := make([]alert, 0, len(alerts))
+	for _, item := range alerts {
+		rows = append(rows, alert{
+			AlertID: item.ID, Cause: item.Cause, Effect: item.Effect, Title: item.Title, Description: item.Description,
+			RouteIDs: item.RouteIDs, ActiveFrom: item.ActiveFrom, ActiveTo: item.ActiveTo,
+		})
+	}
+	updateContent := clause.OnConflict{
+		Columns: []clause.Column{{Name: "alert_id"}},
+		DoUpdates: append(
+			clause.AssignmentColumns([]string{"cause", "effect", "title", "description", "route_ids", "active_from", "active_to"}),
+			clause.Assignment{Column: clause.Column{Name: "last_seen_at"}, Value: gorm.Expr("now()")},
+		),
+	}
+	if err := repository.database.WithContext(ctx).Clauses(updateContent).Create(&rows).Error; err != nil {
+		return fmt.Errorf("salvar alertas: %w", err)
+	}
+	return nil
+}

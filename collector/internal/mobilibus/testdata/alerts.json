@@ -1,0 +1,60 @@
+[
+ {
+  "alertId": 16630,
+  "activeFrom": 1796542141000,
+  "activeTo": 1796714943000,
+  "timezoneOffset": -3,
+  "cause": "OTHER_CAUSE",
+  "effect": "DETOUR",
+  "content": {
+   "PT": [
+    "PT",
+    "Desvio de itinerário-( V-174) ",
+    "O Consórcio Fênix informa que, devido à solicitação da Associação de Moradores da Barreira do Janga, os ônibus desta linha realizarão ponto final/inicial na entrada da rua, esquina com a Rodovia Virgílio Várzea (próximo ao posto de gasolina), não sendo possível acessar o ponto final na Barreira do Janga. Para mais informações, entre em contato com o nosso SAC através do telefone (48) 3025-6868, ou pelo e-mail sac@consorciofenix.com.br",
+    ""
+   ]
+  },
+  "linkUrl": null,
+  "affectedEntities": {
+   "agencyIds": [
+    1566
+   ],
+   "routeIds": [
+    176151
+   ],
+   "routeTypes": [
+    3
+   ],
+   "stops": []
+  }
+ },
+ {
+  "alertId": 13983,
+  "activeFrom": 1785406047000,
+  "activeTo": 1798970849000,
+  "timezoneOffset": -3,
+  "cause": "OTHER_CAUSE",
+  "effect": "MODIFIED_SERVICE",
+  "content": {
+   "PT": [
+    "PT",
+    "Alteração no quadro de horários (161)",
+    "O Consórcio Fênix e a Secretaria Municipal de Infraestrutura e Manutenção da cidade – SMI informa que teremos alterações no quadro de horários desta linha a partir do dia 03/08/2026 (segunda-feira). A mudança visa o aumento de eficiência e o direcionamento de veículos para atender horários de maior demanda de usuários. Para mais informações, acesse as notícias do site ou entre em contato com o nosso SAC através do telefone (48) 3025 6868, ou pelo e-mail sac@consorciofenix.com.br",
+    ""
+   ]
+  },
+  "linkUrl": null,
+  "affectedEntities": {
+   "agencyIds": [
+    1566
+   ],
+   "routeIds": [
+    38017
+   ],
+   "routeTypes": [
+    3
+   ],
+   "stops": []
+  }
+ }
+]

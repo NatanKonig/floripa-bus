@@ -27,7 +27,7 @@ func newTestDatabase(t *testing.T) *gorm.DB {
 	if _, err := Migrate(t.Context(), database); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.Exec("TRUNCATE vehicle_position, poll, route_direction_stop, stop, scheduled_departure, service, route_direction, route").Error; err != nil {
+	if err := database.Exec("TRUNCATE alert, vehicle_position, poll, route_direction_stop, stop, scheduled_departure, service, route_direction, route").Error; err != nil {
 		t.Fatal(err)
 	}
 	return database
@@ -180,5 +180,36 @@ func TestSaveItinerary(t *testing.T) {
 	if got := queryInt(t, database,
 		"SELECT count(*) FROM route_direction_stop WHERE stop_sequence = 3 AND scheduled_offset = '00:47:00'"); got != 1 {
 		t.Errorf("parada 3 com offset de 47 min = %d, esperado 1", got)
+	}
+}
+
+func TestSaveAlerts(t *testing.T) {
+	database := newTestDatabase(t)
+	repository := NewCatalogRepository(database)
+	activeFrom := time.Date(2026, 12, 6, 7, 29, 1, 0, time.UTC)
+
+	alert := domain.Alert{
+		ID: 16630, Cause: "OTHER_CAUSE", Effect: "DETOUR", Title: "Desvio", Description: "Ponto final na entrada da rua",
+		RouteIDs: []int64{176151, 38017}, ActiveFrom: activeFrom,
+	}
+	if err := repository.SaveAlerts(t.Context(), []domain.Alert{alert}); err != nil {
+		t.Fatal(err)
+	}
+	alert.Title = "Desvio prorrogado"
+	if err := repository.SaveAlerts(t.Context(), []domain.Alert{alert}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.SaveAlerts(t.Context(), nil); err != nil {
+		t.Fatalf("SaveAlerts(nil) = %v, esperado sem erro", err)
+	}
+
+	if got := queryInt(t, database, "SELECT count(*) FROM alert"); got != 1 {
+		t.Errorf("count(alert) = %d, esperado 1", got)
+	}
+	if got := queryInt(t, database, `
+		SELECT count(*) FROM alert
+		WHERE title = 'Desvio prorrogado' AND 38017 = ANY(route_ids) AND active_to IS NULL
+		  AND active_from = '2026-12-06 07:29:01+00' AND last_seen_at > first_seen_at`); got != 1 {
+		t.Errorf("alertas com conteúdo atualizado e last_seen_at renovado = %d, esperado 1", got)
 	}
 }

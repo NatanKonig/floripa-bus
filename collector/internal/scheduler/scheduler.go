@@ -23,12 +23,14 @@ type API interface {
 	Timetable(ctx context.Context, routeID int64) (domain.Timetable, error)
 	Vehicles(ctx context.Context, direction domain.Direction) ([]domain.VehiclePosition, error)
 	TripDetails(ctx context.Context, tripID int64) (domain.Itinerary, error)
+	Alerts(ctx context.Context) ([]domain.Alert, error)
 }
 
 type CatalogStore interface {
 	SaveRoutes(ctx context.Context, routes []domain.Route) error
 	SaveTimetable(ctx context.Context, timetable domain.Timetable) error
 	SaveItinerary(ctx context.Context, itinerary domain.Itinerary) error
+	SaveAlerts(ctx context.Context, alerts []domain.Alert) error
 }
 
 type ObservationStore interface {
@@ -38,6 +40,7 @@ type ObservationStore interface {
 const (
 	defaultFlushInterval = 5 * time.Second
 	statsInterval        = time.Minute
+	alertInterval        = 5 * time.Minute
 )
 
 type pollResult struct {
@@ -101,6 +104,7 @@ func (collector *Collector) Run(ctx context.Context) error {
 		workers.Go(func() { collector.work(ctx) })
 	}
 	background.Go(func() { collector.refreshCatalogPeriodically(ctx, directions) })
+	background.Go(func() { collector.pollAlertsPeriodically(ctx) })
 
 	collector.dispatchUntilDone(ctx)
 
@@ -214,6 +218,38 @@ func (collector *Collector) loadItineraries(ctx context.Context, directions []do
 		stopVisits += len(itinerary.Sequence)
 	}
 	slog.Info("itinerários carregados", "directions", saved, "of", len(directions), "stop_visits", stopVisits)
+}
+
+func (collector *Collector) pollAlertsPeriodically(ctx context.Context) {
+	ticker := time.NewTicker(alertInterval)
+	defer ticker.Stop()
+
+	for {
+		collector.pollAlerts(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (collector *Collector) pollAlerts(ctx context.Context) {
+	if err := collector.limiter.Wait(ctx); err != nil {
+		return
+	}
+	alerts, err := collector.api.Alerts(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("alertas indisponíveis", "error", err)
+		}
+		return
+	}
+	if err := collector.catalogStore.SaveAlerts(ctx, alerts); err != nil {
+		slog.Error("falha ao gravar alertas", "error", err)
+		return
+	}
+	slog.Debug("alertas salvos", "alerts", len(alerts))
 }
 
 // dispatchUntilDone é o único dono da fila. Um canal nil desabilita o seu
