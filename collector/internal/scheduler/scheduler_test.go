@@ -13,21 +13,26 @@ import (
 )
 
 const (
-	activeTripID = 10
-	idleTripID   = 20
+	activeTripID     = 10
+	idleTripID       = 20
+	otherRouteTripID = 30
 )
 
-// fakeAPI tem uma linha com dois sentidos: um sempre com ônibus, outro sempre vazio.
+// fakeAPI tem duas linhas. A linha 1 tem um sentido sempre com ônibus e outro
+// sempre vazio; a linha 2 tem um sentido sempre vazio.
 type fakeAPI struct {
 	mutex sync.Mutex
 	calls map[int64]int
 }
 
 func (api *fakeAPI) Routes(context.Context) ([]domain.Route, error) {
-	return []domain.Route{{ID: 1, ShortName: "138"}}, nil
+	return []domain.Route{{ID: 1, ShortName: "138"}, {ID: 2, ShortName: "210"}}, nil
 }
 
-func (api *fakeAPI) Timetable(context.Context, int64) (domain.Timetable, error) {
+func (api *fakeAPI) Timetable(_ context.Context, routeID int64) (domain.Timetable, error) {
+	if routeID == 2 {
+		return domain.Timetable{Directions: []domain.Direction{{TripID: otherRouteTripID, RouteID: 2}}}, nil
+	}
 	return domain.Timetable{Directions: []domain.Direction{
 		{TripID: activeTripID, RouteID: 1, DirectionID: 0},
 		{TripID: idleTripID, RouteID: 1, DirectionID: 1},
@@ -51,17 +56,34 @@ func (api *fakeAPI) callsFor(tripID int64) int {
 	return api.calls[tripID]
 }
 
+func (api *fakeAPI) totalCalls() int {
+	api.mutex.Lock()
+	defer api.mutex.Unlock()
+	total := 0
+	for _, calls := range api.calls {
+		total += calls
+	}
+	return total
+}
+
 func (api *fakeAPI) TripDetails(_ context.Context, tripID int64) (domain.Itinerary, error) {
 	return domain.Itinerary{TripID: tripID, Sequence: []domain.ItineraryStop{{TripID: tripID, Sequence: 1, StopID: 1}}}, nil
 }
 
+// fakeCatalogStore falha ao gravar a tabela horária de failingRouteID.
 type fakeCatalogStore struct {
-	mutex       sync.Mutex
-	itineraries map[int64]bool
+	mutex          sync.Mutex
+	itineraries    map[int64]bool
+	failingRouteID int64
 }
 
-func (*fakeCatalogStore) SaveRoutes(context.Context, []domain.Route) error      { return nil }
-func (*fakeCatalogStore) SaveTimetable(context.Context, domain.Timetable) error { return nil }
+func (*fakeCatalogStore) SaveRoutes(context.Context, []domain.Route) error { return nil }
+func (store *fakeCatalogStore) SaveTimetable(_ context.Context, timetable domain.Timetable) error {
+	if len(timetable.Directions) > 0 && timetable.Directions[0].RouteID == store.failingRouteID {
+		return errors.New("banco recusou a tabela horária")
+	}
+	return nil
+}
 
 func (store *fakeCatalogStore) SaveItinerary(_ context.Context, itinerary domain.Itinerary) error {
 	store.mutex.Lock()
@@ -131,7 +153,7 @@ func TestRunPollsActiveDirectionsMoreOften(t *testing.T) {
 	}
 
 	// Consultas interrompidas pelo desligamento não são gravadas: no máximo uma por worker.
-	if saved, made := len(store.polls), active+idle; saved < made-collector.settings.Workers || saved > made {
+	if saved, made := len(store.polls), api.totalCalls(); saved < made-collector.settings.Workers || saved > made {
 		t.Errorf("polls gravados = %d, esperado entre %d e %d", saved, made-collector.settings.Workers, made)
 	}
 }
@@ -144,7 +166,7 @@ func TestRunKeepsObservationsWhileDatabaseIsDown(t *testing.T) {
 
 	runFor(t, collector, 400*time.Millisecond)
 
-	made := api.callsFor(activeTripID) + api.callsFor(idleTripID)
+	made := api.totalCalls()
 	if saved := len(store.polls); saved < made-collector.settings.Workers {
 		t.Errorf("polls gravados = %d, esperado ao menos %d (nada se perde quando o banco volta)", saved, made-collector.settings.Workers)
 	}
@@ -202,5 +224,19 @@ func TestRunLoadsItinerariesWithoutBlockingPolls(t *testing.T) {
 	}
 	if api.callsFor(activeTripID) == 0 {
 		t.Error("consultas de posição = 0, esperado coletar enquanto os itinerários carregam")
+	}
+}
+
+func TestLoadCatalogSkipsRouteThatFailsToSave(t *testing.T) {
+	catalogStore := newFakeCatalogStore()
+	catalogStore.failingRouteID = 2
+	collector := New(&fakeAPI{calls: map[int64]int{}}, catalogStore, &fakeObservationStore{}, testSettings())
+
+	got, err := collector.loadCatalog(t.Context())
+	if err != nil {
+		t.Fatalf("loadCatalog() = %v, esperado seguir sem a linha que falhou", err)
+	}
+	if len(got) != 2 || got[0].RouteID != 1 || got[1].RouteID != 1 {
+		t.Errorf("loadCatalog() = %+v, esperado só os 2 sentidos da linha 1", got)
 	}
 }

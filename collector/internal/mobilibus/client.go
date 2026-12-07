@@ -11,23 +11,14 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/NatanKonig/floripa-bus/collector/internal/domain"
 )
 
 const (
 	userAgent      = "floripa-bus-research/0.1"
 	requestTimeout = 20 * time.Second
 )
-
-// StatusError é devolvido quando a API responde com status diferente de 200.
-type StatusError struct {
-	Path       string
-	StatusCode int
-	Body       string
-}
-
-func (statusError *StatusError) Error() string {
-	return fmt.Sprintf("GET %s: status %d: %s", statusError.Path, statusError.StatusCode, statusError.Body)
-}
 
 type Client struct {
 	baseURL    string
@@ -68,10 +59,10 @@ func (client *Client) get(ctx context.Context, path string, parameters url.Value
 
 	if response.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 512))
-		return &StatusError{Path: path, StatusCode: response.StatusCode, Body: string(body)}
+		return &domain.ResponseError{Path: path, StatusCode: response.StatusCode, Reason: string(body)}
 	}
 	if err := json.NewDecoder(response.Body).Decode(target); err != nil {
-		return fmt.Errorf("decodificar resposta de %s: %w", path, err)
+		return &domain.ResponseError{Path: path, StatusCode: response.StatusCode, Reason: "resposta inválida: " + err.Error()}
 	}
 	return nil
 }

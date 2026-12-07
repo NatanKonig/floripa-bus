@@ -16,7 +16,6 @@ import (
 
 	"github.com/NatanKonig/floripa-bus/collector/internal/config"
 	"github.com/NatanKonig/floripa-bus/collector/internal/domain"
-	"github.com/NatanKonig/floripa-bus/collector/internal/mobilibus"
 )
 
 type API interface {
@@ -96,16 +95,17 @@ func (collector *Collector) Run(ctx context.Context) error {
 	}
 	collector.schedule(directions)
 
-	var writer, workers sync.WaitGroup
+	var writer, workers, background sync.WaitGroup
 	writer.Go(collector.writeObservations)
 	for range collector.settings.Workers {
 		workers.Go(func() { collector.work(ctx) })
 	}
-	go collector.refreshCatalogPeriodically(ctx, directions)
+	background.Go(func() { collector.refreshCatalogPeriodically(ctx, directions) })
 
 	collector.dispatchUntilDone(ctx)
 
 	workers.Wait()
+	background.Wait()
 	close(collector.observations)
 	writer.Wait()
 	return nil
@@ -135,7 +135,9 @@ func (collector *Collector) loadCatalog(ctx context.Context) ([]domain.Direction
 			continue
 		}
 		if err := collector.catalogStore.SaveTimetable(ctx, timetable); err != nil {
-			return nil, err
+			slog.Error("falha ao gravar tabela horária; linha entra na próxima recarga do catálogo",
+				"route", route.ShortName, "error", err)
+			continue
 		}
 		directions = append(directions, timetable.Directions...)
 	}
@@ -289,9 +291,9 @@ func (collector *Collector) poll(ctx context.Context, state *directionState) (po
 		Latency:      time.Since(startedAt),
 	}
 	if err != nil {
-		var statusError *mobilibus.StatusError
-		if errors.As(err, &statusError) {
-			poll.HTTPStatus = statusError.StatusCode
+		var responseError *domain.ResponseError
+		if errors.As(err, &responseError) {
+			poll.HTTPStatus = responseError.StatusCode
 		} else {
 			poll.HTTPStatus = 0
 		}

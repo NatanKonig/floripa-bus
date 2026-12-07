@@ -142,18 +142,28 @@ func TestTripDetails(t *testing.T) {
 }
 
 func TestVehiclesSkipsInvalidPositions(t *testing.T) {
-	body := []byte(`[
-		{"vehicleId":"1","positionTime":"invalid","startTime":"17:40"},
-		{"vehicleId":"2","positionTime":"17:45:17","startTime":"17:40"}
-	]`)
-	client := newTestClient(t, "/vehicles", nil, http.StatusOK, body)
-
-	got, err := client.Vehicles(t.Context(), domain.Direction{TripID: 1})
-	if err != nil {
-		t.Fatal(err)
+	const valid = `{"vehicleId":"2","positionTime":"17:45:17","startTime":"17:40","lat":-27.6,"lng":-48.5}`
+	testCases := []struct {
+		name    string
+		invalid string
+	}{
+		{"horário inválido", `{"vehicleId":"1","positionTime":"invalid","startTime":"17:40","lat":-27.6,"lng":-48.5}`},
+		{"latitude fora da faixa", `{"vehicleId":"1","positionTime":"17:45:17","startTime":"17:40","lat":-127.6,"lng":-48.5}`},
+		{"longitude fora da faixa", `{"vehicleId":"1","positionTime":"17:45:17","startTime":"17:40","lat":-27.6,"lng":-248.5}`},
 	}
-	if len(got) != 1 || got[0].VehicleID != "2" {
-		t.Errorf("Vehicles() = %+v, esperado só o veículo 2", got)
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			body := []byte("[" + testCase.invalid + "," + valid + "]")
+			client := newTestClient(t, "/vehicles", nil, http.StatusOK, body)
+
+			got, err := client.Vehicles(t.Context(), domain.Direction{TripID: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].VehicleID != "2" {
+				t.Errorf("Vehicles() = %+v, esperado só o veículo 2", got)
+			}
+		})
 	}
 }
 
@@ -166,13 +176,25 @@ func TestVehiclesEmpty(t *testing.T) {
 	}
 }
 
-func TestStatusError(t *testing.T) {
-	client := newTestClient(t, "/vehicles", nil, http.StatusBadRequest, []byte(`{"error":"A valid trip is required"}`))
+func TestResponseError(t *testing.T) {
+	testCases := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"status diferente de 200", http.StatusBadRequest, `{"error":"A valid trip is required"}`},
+		{"JSON inválido com status 200", http.StatusOK, `<html>manutenção</html>`},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			client := newTestClient(t, "/vehicles", nil, testCase.status, []byte(testCase.body))
 
-	_, err := client.Vehicles(t.Context(), domain.Direction{TripID: 1})
+			_, err := client.Vehicles(t.Context(), domain.Direction{TripID: 1})
 
-	var statusError *StatusError
-	if !errors.As(err, &statusError) || statusError.StatusCode != http.StatusBadRequest {
-		t.Errorf("erro = %v, esperado *StatusError com status 400", err)
+			var responseError *domain.ResponseError
+			if !errors.As(err, &responseError) || responseError.StatusCode != testCase.status {
+				t.Errorf("erro = %v, esperado *domain.ResponseError com status %d", err, testCase.status)
+			}
+		})
 	}
 }

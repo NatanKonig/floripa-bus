@@ -36,10 +36,15 @@ func (client *Client) Vehicles(ctx context.Context, direction domain.Direction) 
 	for _, vehicle := range response {
 		positionClock, positionErr := domain.ParseClock(vehicle.PositionTime)
 		scheduledStart, startErr := domain.ParseClock(vehicle.StartTime)
-		if positionErr != nil || startErr != nil {
-			slog.Warn("posição ignorada: horário inválido",
+		// O banco recusa coordenada fora da faixa, e a recusa travaria o lote
+		// inteiro de gravação: por isso ela é descartada aqui.
+		validCoordinates := vehicle.Latitude >= -90 && vehicle.Latitude <= 90 &&
+			vehicle.Longitude >= -180 && vehicle.Longitude <= 180
+		if positionErr != nil || startErr != nil || !validCoordinates {
+			slog.Warn("posição ignorada: dado inválido",
 				"trip_id", direction.TripID, "vehicle_id", vehicle.VehicleID,
-				"position_time", vehicle.PositionTime, "start_time", vehicle.StartTime)
+				"position_time", vehicle.PositionTime, "start_time", vehicle.StartTime,
+				"latitude", vehicle.Latitude, "longitude", vehicle.Longitude)
 			continue
 		}
 		positions = append(positions, domain.VehiclePosition{
