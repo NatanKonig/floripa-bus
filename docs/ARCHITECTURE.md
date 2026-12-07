@@ -258,8 +258,8 @@ func (s *Service) Run(ctx context.Context) error {
 }
 ```
 
-Dependências externas (poucas, todas padrão de mercado): `pgx/v5` (driver
-Postgres), `pressly/goose` (migrações), `golang.org/x/time/rate` (limitador). O resto é stdlib.
+Dependências externas (poucas, todas padrão de mercado): `gorm` (ORM, sobre o
+driver pgx), `pressly/goose` (migrações), `golang.org/x/time/rate` (limitador). O resto é stdlib.
 
 ### Padrões de repositório
 
@@ -318,6 +318,13 @@ FastAPI, framework que já domino. Decidir quando chegar lá (YAGNI).
 Fênix deixa de ser necessário. Não sobrescrevemos: `service_id` novo = versão
 nova, e as antigas ficam. Paradas e trajetos ficam para a fase 2: não vêm da
 API e não bloqueiam a coleta.
+
+**D9. GORM para acesso a dados; migrações em SQL.** Os repositórios usam
+structs mapeadas e `clause.OnConflict` em vez de strings SQL, por legibilidade.
+As migrações continuam em SQL (goose), porque hypertable e compressão do
+TimescaleDB não existem em ORM nenhum. Tipos que o GORM não conhece
+(`interval`, `boolean[]`, `geography`) ficam em `internal/postgres/models.go`.
+Custo aceito: `updated_at` muda a cada recarga do catálogo, não só quando o dado muda.
 
 ## Perguntas em aberto (medir, não chutar)
 

@@ -33,13 +33,12 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := postgres.Open(ctx, settings.DatabaseURL)
+	database, err := postgres.Open(settings.DatabaseURL)
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
 
-	applied, err := postgres.Migrate(ctx, pool)
+	applied, err := postgres.Migrate(ctx, database)
 	if err != nil {
 		return err
 	}
@@ -52,8 +51,8 @@ func run() error {
 
 	collector := scheduler.New(
 		client,
-		postgres.NewCatalogRepository(pool),
-		postgres.NewObservationRepository(pool),
+		postgres.NewCatalogRepository(database),
+		postgres.NewObservationRepository(database),
 		settings,
 	)
 	slog.Info("coletor iniciado",

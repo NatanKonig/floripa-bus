@@ -5,58 +5,55 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	"gorm.io/gorm"
 
 	"github.com/NatanKonig/floripa-bus/collector/internal/domain"
 )
 
-// newTestPool conecta no banco de teste, aplica as migrações e limpa as
+// newTestDatabase conecta no banco de teste, aplica as migrações e limpa as
 // tabelas. Sem TEST_DATABASE_URL (ex: CI sem banco) os testes são pulados.
-func newTestPool(t *testing.T) *pgxpool.Pool {
+func newTestDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
 		t.Skip("TEST_DATABASE_URL não definida; rode `make up` e `make test`")
 	}
 
-	pool, err := Open(t.Context(), databaseURL)
+	database, err := Open(databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
 
-	if _, err := Migrate(t.Context(), pool); err != nil {
+	if _, err := Migrate(t.Context(), database); err != nil {
 		t.Fatal(err)
 	}
-	_, err = pool.Exec(t.Context(),
-		"TRUNCATE vehicle_position, poll, scheduled_departure, service, route_direction, route")
-	if err != nil {
+	if err := database.Exec("TRUNCATE vehicle_position, poll, scheduled_departure, service, route_direction, route").Error; err != nil {
 		t.Fatal(err)
 	}
-	return pool
+	return database
 }
 
-func queryInt(t *testing.T, pool *pgxpool.Pool, sql string) int {
+func queryInt(t *testing.T, database *gorm.DB, sql string) int {
 	t.Helper()
 	var value int
-	if err := pool.QueryRow(t.Context(), sql).Scan(&value); err != nil {
+	if err := database.Raw(sql).Scan(&value).Error; err != nil {
 		t.Fatalf("%s: %v", sql, err)
 	}
 	return value
 }
 
 func TestMigrateIsIdempotent(t *testing.T) {
-	pool := newTestPool(t)
+	database := newTestDatabase(t)
 
-	applied, err := Migrate(t.Context(), pool)
+	applied, err := Migrate(t.Context(), database)
 	if err != nil || applied != 0 {
 		t.Errorf("Migrate() again = %d, %v; want 0 applied", applied, err)
 	}
 }
 
 func TestSaveTimetable(t *testing.T) {
-	pool := newTestPool(t)
-	repository := NewCatalogRepository(pool)
+	database := newTestDatabase(t)
+	repository := NewCatalogRepository(database)
 	validFrom := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
 
 	timetable := domain.Timetable{
@@ -80,22 +77,22 @@ func TestSaveTimetable(t *testing.T) {
 		}
 	}
 
-	if got := queryInt(t, pool, "SELECT count(*) FROM scheduled_departure"); got != 1 {
+	if got := queryInt(t, database, "SELECT count(*) FROM scheduled_departure"); got != 1 {
 		t.Errorf("salvar 2 vezes gerou %d partidas, want 1", got)
 	}
-	if got := queryInt(t, pool,
+	if got := queryInt(t, database,
 		"SELECT count(*) FROM scheduled_departure WHERE departure_time = '25:10:00' AND last_seen_at > first_seen_at"); got != 1 {
 		t.Errorf("partida 25:10 com last_seen_at renovado: %d, want 1", got)
 	}
-	if got := queryInt(t, pool,
+	if got := queryInt(t, database,
 		"SELECT count(*) FROM service WHERE valid_from = '2026-11-23' AND weekdays[2] AND NOT weekdays[1]"); got != 1 {
 		t.Errorf("calendário com valid_from e dias da semana: %d, want 1", got)
 	}
 }
 
 func TestSaveObservations(t *testing.T) {
-	pool := newTestPool(t)
-	repository := NewObservationRepository(pool)
+	database := newTestDatabase(t)
+	repository := NewObservationRepository(database)
 	now := time.Now().Truncate(time.Second)
 
 	polls := []domain.Poll{
@@ -121,10 +118,10 @@ func TestSaveObservations(t *testing.T) {
 		t.Errorf("Save() da mesma posição = %d, %v; want 0 inserted", inserted, err)
 	}
 
-	if got := queryInt(t, pool, "SELECT count(*) FROM poll"); got != 2 {
+	if got := queryInt(t, database, "SELECT count(*) FROM poll"); got != 2 {
 		t.Errorf("count(poll) = %d, want 2", got)
 	}
-	if got := queryInt(t, pool, `
+	if got := queryInt(t, database, `
 		SELECT count(*) FROM vehicle_position
 		WHERE scheduled_start = '17:40:00'
 		  AND abs(ST_Y(location::geometry) - -27.602233) < 1e-6

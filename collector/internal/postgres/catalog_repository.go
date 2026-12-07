@@ -4,95 +4,76 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/NatanKonig/floripa-bus/collector/internal/domain"
 )
 
 type CatalogRepository struct {
-	pool *pgxpool.Pool
+	database *gorm.DB
 }
 
-func NewCatalogRepository(pool *pgxpool.Pool) *CatalogRepository {
-	return &CatalogRepository{pool: pool}
+func NewCatalogRepository(database *gorm.DB) *CatalogRepository {
+	return &CatalogRepository{database: database}
 }
-
-// updated_at só muda quando algum dado muda de fato.
-const upsertRoute = `
-INSERT INTO route (route_id, short_name, long_name, color)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (route_id) DO UPDATE
-SET short_name = excluded.short_name,
-    long_name = excluded.long_name,
-    color = excluded.color,
-    updated_at = now()
-WHERE (route.short_name, route.long_name, route.color)
-    IS DISTINCT FROM (excluded.short_name, excluded.long_name, excluded.color)`
-
-const upsertDirection = `
-INSERT INTO route_direction (trip_id, route_id, direction_id, headsign)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (trip_id) DO UPDATE
-SET route_id = excluded.route_id,
-    direction_id = excluded.direction_id,
-    headsign = excluded.headsign,
-    updated_at = now()
-WHERE (route_direction.route_id, route_direction.direction_id, route_direction.headsign)
-    IS DISTINCT FROM (excluded.route_id, excluded.direction_id, excluded.headsign)`
-
-const insertService = `
-INSERT INTO service (service_id, description, weekdays, valid_from)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (service_id) DO NOTHING`
-
-// last_seen_at é renovado a cada recarga: partida que some da API sem troca
-// de calendário fica com last_seen_at parado no passado.
-const upsertDeparture = `
-INSERT INTO scheduled_departure
-    (route_id, direction_id, service_id, departure_time, arrival_time, wheelchair_accessible)
-VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT (route_id, direction_id, service_id, departure_time) DO UPDATE
-SET last_seen_at = now()`
 
 func (repository *CatalogRepository) SaveRoutes(ctx context.Context, routes []domain.Route) error {
-	batch := &pgx.Batch{}
-	for _, route := range routes {
-		batch.Queue(upsertRoute, route.ID, route.ShortName, route.LongName, route.Color)
+	rows := make([]route, 0, len(routes))
+	for _, item := range routes {
+		rows = append(rows, route{RouteID: item.ID, ShortName: item.ShortName, LongName: item.LongName, Color: item.Color})
 	}
-	if err := repository.pool.SendBatch(ctx, batch).Close(); err != nil {
+	err := repository.database.WithContext(ctx).
+		Clauses(clause.OnConflict{UpdateAll: true}).
+		Create(&rows).Error
+	if err != nil {
 		return fmt.Errorf("salvar linhas: %w", err)
 	}
 	return nil
 }
 
-// SaveTimetable grava sentidos, calendários e partidas de uma linha numa
-// única transação.
 func (repository *CatalogRepository) SaveTimetable(ctx context.Context, timetable domain.Timetable) error {
-	batch := &pgx.Batch{}
-	for _, direction := range timetable.Directions {
-		batch.Queue(upsertDirection, direction.TripID, direction.RouteID, direction.DirectionID, direction.Headsign)
+	directions := make([]routeDirection, 0, len(timetable.Directions))
+	for _, item := range timetable.Directions {
+		directions = append(directions, routeDirection{
+			TripID: item.TripID, RouteID: item.RouteID, DirectionID: item.DirectionID, Headsign: item.Headsign,
+		})
 	}
-	for _, service := range timetable.Services {
-		batch.Queue(insertService, service.ID, service.Description, service.Weekdays[:], service.ValidFrom)
+	services := make([]service, 0, len(timetable.Services))
+	for _, item := range timetable.Services {
+		services = append(services, service{
+			ServiceID: item.ID, Description: item.Description, Weekdays: item.Weekdays[:], ValidFrom: item.ValidFrom,
+		})
 	}
-	for _, departure := range timetable.Departures {
-		batch.Queue(upsertDeparture,
-			departure.RouteID, departure.DirectionID, departure.ServiceID,
-			interval(departure.Departure), interval(departure.Arrival), departure.WheelchairAccessible)
+	departures := make([]scheduledDeparture, 0, len(timetable.Departures))
+	for _, item := range timetable.Departures {
+		departures = append(departures, scheduledDeparture{
+			RouteID: item.RouteID, DirectionID: item.DirectionID, ServiceID: item.ServiceID,
+			DepartureTime: interval(item.Departure), ArrivalTime: interval(item.Arrival),
+			WheelchairAccessible: item.WheelchairAccessible,
+		})
 	}
 
-	transaction, err := repository.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("abrir transação: %w", err)
-	}
-	defer func() { _ = transaction.Rollback(ctx) }()
-
-	if err := transaction.SendBatch(ctx, batch).Close(); err != nil {
-		return fmt.Errorf("salvar tabela horária: %w", err)
-	}
-	if err := transaction.Commit(ctx); err != nil {
-		return fmt.Errorf("confirmar tabela horária: %w", err)
-	}
-	return nil
+	return repository.database.WithContext(ctx).Transaction(func(transaction *gorm.DB) error {
+		if len(directions) > 0 {
+			if err := transaction.Clauses(clause.OnConflict{UpdateAll: true}).Create(&directions).Error; err != nil {
+				return fmt.Errorf("salvar sentidos: %w", err)
+			}
+		}
+		if len(services) > 0 {
+			if err := transaction.Clauses(clause.OnConflict{DoNothing: true}).Create(&services).Error; err != nil {
+				return fmt.Errorf("salvar calendários: %w", err)
+			}
+		}
+		if len(departures) > 0 {
+			renewLastSeen := clause.OnConflict{
+				Columns:   []clause.Column{{Name: "route_id"}, {Name: "direction_id"}, {Name: "service_id"}, {Name: "departure_time"}},
+				DoUpdates: clause.Assignments(map[string]any{"last_seen_at": gorm.Expr("now()")}),
+			}
+			if err := transaction.Clauses(renewLastSeen).CreateInBatches(&departures, 500).Error; err != nil {
+				return fmt.Errorf("salvar partidas: %w", err)
+			}
+		}
+		return nil
+	})
 }
