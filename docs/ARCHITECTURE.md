@@ -49,7 +49,7 @@ Três princípios que guiam tudo:
 | 1    | `collector/`: coleta 24/7                            | Go                 | **feito (v1, local)** |
 | 1    | Deploy Oracle + alerta                                 | Docker             | **próximo (v1.1)**           |
 | 1    | Programado: partidas por sentido (vem no `timetable`) | Go                | **feito (v1, local)**            |
-| 2    | Paradas e trajetos (OSM; GTFS via LAI se sair)        | Go                 | depois             |
+| 2    | Paradas e trajetos (`trip-details` da API)            | Go                 | **feito (local)**  |
 | 3    | Análises: viagens, fantasmas, pontualidade, bunching  | SQL + Go           | depois             |
 | 4    | API pública + front three.js                          | a decidir (ver D7) | depois             |
 
@@ -131,6 +131,8 @@ erDiagram
     route_direction ||--o{ vehicle_position : "posições"
     route ||--o{ scheduled_departure : "partidas por sentido"
     service ||--o{ scheduled_departure : "calendário"
+    route_direction ||--o{ route_direction_stop : "paradas em ordem"
+    stop ||--o{ route_direction_stop : "visitada por"
 
     route {
         bigint route_id PK "id Mobilibus"
@@ -144,7 +146,22 @@ erDiagram
         bigint route_id FK
         smallint direction_id
         text headsign
+        geography shape "LineString do trajeto"
         timestamptz updated_at
+    }
+    stop {
+        bigint stop_id PK "id Mobilibus"
+        text name
+        geography location "Point 4326"
+        timestamptz updated_at
+    }
+    route_direction_stop {
+        bigint trip_id PK,FK
+        smallint stop_sequence PK "1 = primeira parada"
+        bigint stop_id PK,FK
+        interval scheduled_offset "tempo programado desde a partida"
+        timestamptz first_seen_at
+        timestamptz last_seen_at
     }
     service {
         bigint service_id PK "calendário do sistema todo; novo a cada versão"
@@ -180,6 +197,7 @@ erDiagram
         integer delay_seconds
         smallint percent_travelled
         interval scheduled_start "startTime da viagem"
+        smallint stop_sequence "seq: posição na sequência de paradas"
         timestamptz fetched_at
     }
 ```
@@ -325,6 +343,17 @@ TimescaleDB não existem em ORM nenhum. Tipos que o GORM não conhece
 (`interval`, `boolean[]`, `geography`) ficam em `internal/postgres/models.go`.
 Custo aceito: `updated_at` muda a cada recarga do catálogo, não só quando o dado muda.
 
+**D10. Paradas e trajetos vêm do `trip-details` da própria API.** Um GET por
+sentido traz o trajeto (encoded polyline, convertido pelo PostGIS com
+`ST_LineFromEncodedPolyline`) e as paradas em ordem, com o tempo programado
+até cada uma (`int`, em segundos). Os IDs de parada são os oficiais. Plano B
+(OpenStreetMap) descartado. Os itinerários são carregados em segundo plano
+depois da carga inicial e recarregados junto com o catálogo, dividindo o
+limitador: ~11 min por recarga, com a coleta de posições a ~3,2 req/s nesse
+período. Sequência de paradas segue a regra de D8 (`last_seen_at`). O trajeto é
+sobrescrito: não precisamos de histórico de trajeto por enquanto. Validação
+(06/12/2026): mediana de 3,2 m entre o GPS do ônibus e o trajeto do sentido.
+
 ## Perguntas em aberto (medir, não chutar)
 
 - Qual tabela vale num dia? Hipótese: a de maior `valid_from` ≤ data, entre as
@@ -333,4 +362,5 @@ Custo aceito: `updated_at` muda a cada recarga do catálogo, não só quando o d
 
 - Quantos sentidos ficam ativos no pico (seg 7–8 h)? Isso define se 4 req/s chega a ~30 s de resolução.
 - De quanto em quanto tempo o GPS do ônibus atualiza `positionTime`? Consultar mais rápido que isso é desperdício.
+- O `seq` do veículo é a última parada passada ou a próxima?
 - O `vehicleId` muda de sentido ao fim da viagem? (afeta a reconstrução de viagens na fase 3)

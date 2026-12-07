@@ -44,13 +44,13 @@ Endpoints confirmados (todos com `?project_id=332`):
 | `GET /api/routes?project_id=332`                    | 189 linhas (routeId, shortName, longName, type, color)                 |
 | `GET /api/timetable?project_id=332&route_id=<id>`   | tabela + `timetable.trips[]` = sentidos (tripId por directionId)     |
 | `GET /api/vehicles?project_id=332&trip_id=<tripId>` | **ônibus ao vivo daquele sentido** (`[]` se nenhum)           |
+| `GET /api/trip-details?project_id=332&trip_id=<id>` | trajeto (`shape`, encoded polyline) + paradas em ordem (`stops[]`: stopId, name, lat, lng, `int` = s desde a partida) |
 | `GET /api/alerts?project_id=332`                    | alertas/desvios (padrão GTFS: cause/effect/affectedEntities.routeIds) |
 
-NÃO resolvido: `GET /api/stops-in-view` devolve 400 "Invalid coordinates" — o
-nome dos parâmetros da bounding box não foi descoberto. **Plano B: pegar as
-paradas do OpenStreetMap** (as linhas de Floripa já estão mapeadas lá como
-relations; usar Overpass API). O planejador de viagem do app roda sobre
-OpenTripPlanner.
+Não usados: `GET /api/stops` devolve 500 e `GET /api/stops-in-view` devolve 400
+(parâmetros desconhecidos). Paradas e trajetos vêm do `trip-details` (D10).
+Armadilha: no `trip-details`, `vehicles[].positionTime` vem com sufixo "Z" mas é
+hora local. O coletor usa o `vehicles`, que manda só HH:MM:SS.
 
 ### Schema do veículo ao vivo (o dado-chave)
 
@@ -64,8 +64,9 @@ OpenTripPlanner.
 - `delay` = **atraso em SEGUNDOS** (negativo = adiantado). Confirmado: capturamos
   um ônibus com delay 2093 (~35 min atrasado) e 2% do trajeto feito.
 - `percTravelled` = % do trajeto; `heading` = graus (girar ícone/3D)
+- `seq` = posição do ônibus na sequência de paradas do sentido (gravado em `stop_sequence`)
 
-Fatos medidos (dez/2026): 471 sentidos (tripIds), 10 calendários (`serviceId`
+Fatos medidos (dez/2026): ~2,4 mil+ paradas, 471 sentidos (tripIds), 10 calendários (`serviceId`
 é calendário do sistema todo, não da linha), 41.746 partidas, horários
 programados até "25:xx". 11 linhas têm 2 tripIds no mesmo sentido (variantes).
 
@@ -102,7 +103,7 @@ Convenções de código:
 
 1. **v1.1: pôr o coletor 24/7 na Oracle Cloud** (docker compose + healthchecks.io
    + backup diário). Cada hora parada é buraco no histórico que não volta.
-2. Paradas e trajetos (OSM) — fase 2.
+2. Paradas e trajetos — feito (D10).
 3. MVP publicável: viagens fantasmas + pontualidade, **com página de metodologia**.
 4. ETA próprio + benchmark contra o oficial. Depois equidade (IBGE) e timelapse 3D.
 
