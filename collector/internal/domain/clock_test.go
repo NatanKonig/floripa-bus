@@ -25,7 +25,7 @@ func TestParseClock(t *testing.T) {
 		t.Run(testCase.input, func(t *testing.T) {
 			got, err := ParseClock(testCase.input)
 			if (err != nil) != testCase.wantErr || got != testCase.want {
-				t.Errorf("ParseClock(%q) = %v, %v; want %v, wantErr %v",
+				t.Errorf("ParseClock(%q) = %v, %v; esperado %v, erro %v",
 					testCase.input, got, err, testCase.want, testCase.wantErr)
 			}
 		})
@@ -56,7 +56,7 @@ func TestPositionAt(t *testing.T) {
 
 			got := PositionAt(fetchedAt, mustParseClock(t, testCase.gpsClock), location)
 			if !got.Equal(want) {
-				t.Errorf("PositionAt(%s, %s) = %v, want %v", testCase.fetchedAt, testCase.gpsClock, got, want)
+				t.Errorf("PositionAt(%s, %s) = %v, esperado %v", testCase.fetchedAt, testCase.gpsClock, got, want)
 			}
 		})
 	}
@@ -65,12 +65,12 @@ func TestPositionAt(t *testing.T) {
 func TestParseValidFrom(t *testing.T) {
 	want := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
 	if got := ParseValidFrom("Dias Úteis - Convencional (23-11-2026)"); got == nil || !got.Equal(want) {
-		t.Errorf("ParseValidFrom = %v, want %v", got, want)
+		t.Errorf("ParseValidFrom() = %v, esperado %v", got, want)
 	}
 
 	for _, description := range []string{"Sábados - Convencional", "Inválida (31-02-2026)", ""} {
 		if got := ParseValidFrom(description); got != nil {
-			t.Errorf("ParseValidFrom(%q) = %v, want nil", description, got)
+			t.Errorf("ParseValidFrom(%q) = %v, esperado nil", description, got)
 		}
 	}
 }

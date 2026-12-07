@@ -47,7 +47,7 @@ func TestMigrateIsIdempotent(t *testing.T) {
 
 	applied, err := Migrate(t.Context(), database)
 	if err != nil || applied != 0 {
-		t.Errorf("Migrate() again = %d, %v; want 0 applied", applied, err)
+		t.Errorf("Migrate() de novo = %d, %v; esperado 0 aplicadas", applied, err)
 	}
 }
 
@@ -78,15 +78,15 @@ func TestSaveTimetable(t *testing.T) {
 	}
 
 	if got := queryInt(t, database, "SELECT count(*) FROM scheduled_departure"); got != 1 {
-		t.Errorf("salvar 2 vezes gerou %d partidas, want 1", got)
+		t.Errorf("partidas após salvar 2 vezes = %d, esperado 1", got)
 	}
 	if got := queryInt(t, database,
 		"SELECT count(*) FROM scheduled_departure WHERE departure_time = '25:10:00' AND last_seen_at > first_seen_at"); got != 1 {
-		t.Errorf("partida 25:10 com last_seen_at renovado: %d, want 1", got)
+		t.Errorf("partidas 25:10 com last_seen_at renovado = %d, esperado 1", got)
 	}
 	if got := queryInt(t, database,
 		"SELECT count(*) FROM service WHERE valid_from = '2026-11-23' AND weekdays[2] AND NOT weekdays[1]"); got != 1 {
-		t.Errorf("calendário com valid_from e dias da semana: %d, want 1", got)
+		t.Errorf("calendários com valid_from e dias da semana = %d, esperado 1", got)
 	}
 }
 
@@ -110,23 +110,23 @@ func TestSaveObservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if inserted != 1 {
-		t.Errorf("Save() inserted = %d, want 1 (a segunda é duplicata)", inserted)
+		t.Errorf("Save() inseridas = %d, esperado 1 (a segunda é duplicata)", inserted)
 	}
 
 	inserted, err = repository.Save(t.Context(), nil, []domain.VehiclePosition{position})
 	if err != nil || inserted != 0 {
-		t.Errorf("Save() da mesma posição = %d, %v; want 0 inserted", inserted, err)
+		t.Errorf("Save() da mesma posição = %d, %v; esperado 0 inseridas", inserted, err)
 	}
 
 	if got := queryInt(t, database, "SELECT count(*) FROM poll"); got != 2 {
-		t.Errorf("count(poll) = %d, want 2", got)
+		t.Errorf("count(poll) = %d, esperado 2", got)
 	}
 	if got := queryInt(t, database, `
 		SELECT count(*) FROM vehicle_position
 		WHERE scheduled_start = '17:40:00' AND stop_sequence = 2
 		  AND abs(ST_Y(location::geometry) - -27.602233) < 1e-6
 		  AND abs(ST_X(location::geometry) - -48.547975) < 1e-6`); got != 1 {
-		t.Errorf("posição com coordenadas e partida corretas: %d, want 1", got)
+		t.Errorf("posições com coordenadas e partida corretas = %d, esperado 1", got)
 	}
 }
 
@@ -167,18 +167,18 @@ func TestSaveItinerary(t *testing.T) {
 	}
 
 	if got := queryInt(t, database, "SELECT count(*) FROM stop"); got != 2 {
-		t.Errorf("count(stop) = %d, want 2", got)
+		t.Errorf("count(stop) = %d, esperado 2", got)
 	}
 	if got := queryInt(t, database,
 		"SELECT count(*) FROM route_direction_stop WHERE last_seen_at > first_seen_at"); got != 3 {
-		t.Errorf("sequência com last_seen_at renovado = %d, want 3", got)
+		t.Errorf("sequência com last_seen_at renovado = %d, esperado 3", got)
 	}
 	if got := queryInt(t, database,
 		"SELECT ST_NPoints(shape::geometry) FROM route_direction WHERE trip_id = 10"); got != 3 {
-		t.Errorf("pontos do trajeto = %d, want 3", got)
+		t.Errorf("pontos do trajeto = %d, esperado 3", got)
 	}
 	if got := queryInt(t, database,
 		"SELECT count(*) FROM route_direction_stop WHERE stop_sequence = 3 AND scheduled_offset = '00:47:00'"); got != 1 {
-		t.Errorf("parada 3 com offset de 47 min = %d, want 1", got)
+		t.Errorf("parada 3 com offset de 47 min = %d, esperado 1", got)
 	}
 }

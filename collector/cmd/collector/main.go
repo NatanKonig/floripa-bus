@@ -29,7 +29,6 @@ func run() error {
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: settings.LogLevel})))
 
-	// Ctrl+C ou SIGTERM (docker stop) cancelam o ctx e o coletor desliga limpo.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

@@ -105,11 +105,11 @@ func testSettings() config.Config {
 	}
 }
 
-func runFor(t *testing.T, service *Service, duration time.Duration) {
+func runFor(t *testing.T, collector *Collector, duration time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), duration)
 	defer cancel()
-	if err := service.Run(ctx); err != nil {
+	if err := collector.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -117,36 +117,36 @@ func runFor(t *testing.T, service *Service, duration time.Duration) {
 func TestRunPollsActiveDirectionsMoreOften(t *testing.T) {
 	api := &fakeAPI{calls: map[int64]int{}}
 	store := &fakeObservationStore{}
-	service := New(api, newFakeCatalogStore(), store, testSettings())
-	service.flushInterval = 20 * time.Millisecond
+	collector := New(api, newFakeCatalogStore(), store, testSettings())
+	collector.flushInterval = 20 * time.Millisecond
 
-	runFor(t, service, 500*time.Millisecond)
+	runFor(t, collector, 500*time.Millisecond)
 
 	active, idle := api.callsFor(activeTripID), api.callsFor(idleTripID)
 	if active < 3*idle {
-		t.Errorf("consultas: ativo = %d, vazio = %d; want ativo bem mais frequente", active, idle)
+		t.Errorf("consultas do ativo = %d, do vazio = %d; esperado o ativo bem mais frequente", active, idle)
 	}
 	if idle < 2 {
-		t.Errorf("sentido vazio consultado %d vezes, want ao menos 2 (nunca é abandonado)", idle)
+		t.Errorf("consultas do sentido vazio = %d, esperado ao menos 2 (nunca é abandonado)", idle)
 	}
 
 	// Consultas interrompidas pelo desligamento não são gravadas: no máximo uma por worker.
-	if saved, made := len(store.polls), active+idle; saved < made-service.settings.Workers || saved > made {
-		t.Errorf("polls gravados = %d, consultas feitas = %d", saved, made)
+	if saved, made := len(store.polls), active+idle; saved < made-collector.settings.Workers || saved > made {
+		t.Errorf("polls gravados = %d, esperado entre %d e %d", saved, made-collector.settings.Workers, made)
 	}
 }
 
 func TestRunKeepsObservationsWhileDatabaseIsDown(t *testing.T) {
 	api := &fakeAPI{calls: map[int64]int{}}
 	store := &fakeObservationStore{failures: 5}
-	service := New(api, newFakeCatalogStore(), store, testSettings())
-	service.flushInterval = 20 * time.Millisecond
+	collector := New(api, newFakeCatalogStore(), store, testSettings())
+	collector.flushInterval = 20 * time.Millisecond
 
-	runFor(t, service, 400*time.Millisecond)
+	runFor(t, collector, 400*time.Millisecond)
 
 	made := api.callsFor(activeTripID) + api.callsFor(idleTripID)
-	if saved := len(store.polls); saved < made-service.settings.Workers {
-		t.Errorf("polls gravados = %d de %d consultas; nada deveria se perder com o banco voltando", saved, made)
+	if saved := len(store.polls); saved < made-collector.settings.Workers {
+		t.Errorf("polls gravados = %d, esperado ao menos %d (nada se perde quando o banco volta)", saved, made-collector.settings.Workers)
 	}
 }
 
@@ -168,7 +168,7 @@ func TestNextInterval(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			if got := nextInterval(testCase.vehicleCount, testCase.emptyStreak, settings); got != testCase.want {
-				t.Errorf("nextInterval(%d, %d) = %v, want %v", testCase.vehicleCount, testCase.emptyStreak, got, testCase.want)
+				t.Errorf("nextInterval(%d, %d) = %v, esperado %v", testCase.vehicleCount, testCase.emptyStreak, got, testCase.want)
 			}
 		})
 	}
@@ -183,7 +183,7 @@ func TestDirectionQueueOrder(t *testing.T) {
 
 	for _, want := range []time.Duration{time.Second, 2 * time.Second, 3 * time.Second} {
 		if got := heap.Pop(&queue).(*directionState).nextPollAt.Sub(now); got != want {
-			t.Errorf("Pop() = +%v, want +%v", got, want)
+			t.Errorf("Pop() = +%v, esperado +%v", got, want)
 		}
 	}
 }
@@ -191,16 +191,16 @@ func TestDirectionQueueOrder(t *testing.T) {
 func TestRunLoadsItinerariesWithoutBlockingPolls(t *testing.T) {
 	api := &fakeAPI{calls: map[int64]int{}}
 	catalogStore := newFakeCatalogStore()
-	service := New(api, catalogStore, &fakeObservationStore{}, testSettings())
+	collector := New(api, catalogStore, &fakeObservationStore{}, testSettings())
 
-	runFor(t, service, 200*time.Millisecond)
+	runFor(t, collector, 200*time.Millisecond)
 
 	catalogStore.mutex.Lock()
 	defer catalogStore.mutex.Unlock()
 	if !catalogStore.itineraries[activeTripID] || !catalogStore.itineraries[idleTripID] {
-		t.Errorf("itinerários salvos = %v, want os dois sentidos", catalogStore.itineraries)
+		t.Errorf("itinerários salvos = %v, esperado os dois sentidos", catalogStore.itineraries)
 	}
 	if api.callsFor(activeTripID) == 0 {
-		t.Error("nenhuma posição consultada enquanto os itinerários carregavam")
+		t.Error("consultas de posição = 0, esperado coletar enquanto os itinerários carregam")
 	}
 }

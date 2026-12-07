@@ -17,29 +17,29 @@ const (
 // o lote fica em memória e é tentado de novo no próximo ciclo, até o limite
 // de ~30 min de coleta; acima disso as observações mais antigas são descartadas.
 // Termina quando o canal de entrada é fechado, depois de uma última gravação.
-func (service *Service) writeObservations() {
-	ticker := time.NewTicker(service.flushInterval)
+func (collector *Collector) writeObservations() {
+	ticker := time.NewTicker(collector.flushInterval)
 	defer ticker.Stop()
 
-	maxPending := int(service.settings.RequestsPerSecond * bufferDuration.Seconds())
+	maxPending := int(collector.settings.RequestsPerSecond * bufferDuration.Seconds())
 	var pending []observation
 	for {
 		select {
-		case item, open := <-service.observations:
+		case item, open := <-collector.observations:
 			if !open {
-				if remaining := service.flush(pending, maxPending); len(remaining) > 0 {
+				if remaining := collector.flush(pending, maxPending); len(remaining) > 0 {
 					slog.Error("observações perdidas no desligamento: banco indisponível", "polls", len(remaining))
 				}
 				return
 			}
 			pending = append(pending, item)
 		case <-ticker.C:
-			pending = service.flush(pending, maxPending)
+			pending = collector.flush(pending, maxPending)
 		}
 	}
 }
 
-func (service *Service) flush(pending []observation, maxPending int) []observation {
+func (collector *Collector) flush(pending []observation, maxPending int) []observation {
 	if len(pending) == 0 {
 		return pending
 	}
@@ -55,7 +55,7 @@ func (service *Service) flush(pending []observation, maxPending int) []observati
 	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 	defer cancel()
 
-	inserted, err := service.observationStore.Save(ctx, polls, positions)
+	inserted, err := collector.observationStore.Save(ctx, polls, positions)
 	if err != nil {
 		slog.Error("falha ao gravar observações; nova tentativa no próximo ciclo",
 			"pending_polls", len(pending), "error", err)
@@ -66,6 +66,6 @@ func (service *Service) flush(pending []observation, maxPending int) []observati
 		return pending
 	}
 
-	service.stats.positionsInserted.Add(inserted)
+	collector.stats.positionsInserted.Add(inserted)
 	return pending[:0]
 }

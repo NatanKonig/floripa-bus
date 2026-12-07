@@ -9,10 +9,10 @@ import (
 func TestLoadDefaults(t *testing.T) {
 	got, err := Load()
 	if err != nil {
-		t.Fatalf("Load() com ambiente vazio: %v", err)
+		t.Fatalf("Load() com ambiente vazio = %v, esperado sem erro", err)
 	}
 	if got.ProjectID != 332 || got.ActiveInterval != 20*time.Second || got.Workers != 4 {
-		t.Errorf("Load() = %+v, want defaults", got)
+		t.Errorf("Load() = %+v, esperado os valores padrão", got)
 	}
 }
 
@@ -26,7 +26,7 @@ func TestLoadOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Workers != 8 || got.IdleMax != 10*time.Minute || got.LogLevel.String() != "DEBUG" {
-		t.Errorf("Load() = %+v, want WORKERS=8 IDLE_MAX=10m LOG_LEVEL=debug", got)
+		t.Errorf("Load() = %+v, esperado WORKERS=8 IDLE_MAX=10m LOG_LEVEL=debug", got)
 	}
 }
 
@@ -49,7 +49,7 @@ func TestLoadInvalid(t *testing.T) {
 			}
 			_, err := Load()
 			if err == nil || !strings.Contains(err.Error(), testCase.wantErr) {
-				t.Errorf("Load() error = %v, want containing %q", err, testCase.wantErr)
+				t.Errorf("Load() erro = %v, esperado contendo %q", err, testCase.wantErr)
 			}
 		})
 	}

@@ -53,7 +53,7 @@ type observation struct {
 	positions []domain.VehiclePosition
 }
 
-type Service struct {
+type Collector struct {
 	api              API
 	catalogStore     CatalogStore
 	observationStore ObservationStore
@@ -72,8 +72,8 @@ type Service struct {
 	stats          stats
 }
 
-func New(api API, catalogStore CatalogStore, observationStore ObservationStore, settings config.Config) *Service {
-	return &Service{
+func New(api API, catalogStore CatalogStore, observationStore ObservationStore, settings config.Config) *Collector {
+	return &Collector{
 		api:              api,
 		catalogStore:     catalogStore,
 		observationStore: observationStore,
@@ -89,52 +89,52 @@ func New(api API, catalogStore CatalogStore, observationStore ObservationStore, 
 }
 
 // Run coleta até o ctx ser cancelado e então grava o que estiver pendente.
-func (service *Service) Run(ctx context.Context) error {
-	directions, err := service.loadCatalog(ctx)
+func (collector *Collector) Run(ctx context.Context) error {
+	directions, err := collector.loadCatalog(ctx)
 	if err != nil {
 		return fmt.Errorf("carregar catálogo: %w", err)
 	}
-	service.schedule(directions)
+	collector.schedule(directions)
 
 	var writer, workers sync.WaitGroup
-	writer.Go(service.writeObservations)
-	for range service.settings.Workers {
-		workers.Go(func() { service.work(ctx) })
+	writer.Go(collector.writeObservations)
+	for range collector.settings.Workers {
+		workers.Go(func() { collector.work(ctx) })
 	}
-	go service.refreshCatalogPeriodically(ctx, directions)
+	go collector.refreshCatalogPeriodically(ctx, directions)
 
-	service.dispatchUntilDone(ctx)
+	collector.dispatchUntilDone(ctx)
 
 	workers.Wait()
-	close(service.observations)
+	close(collector.observations)
 	writer.Wait()
 	return nil
 }
 
-func (service *Service) loadCatalog(ctx context.Context) ([]domain.Direction, error) {
-	if err := service.limiter.Wait(ctx); err != nil {
+func (collector *Collector) loadCatalog(ctx context.Context) ([]domain.Direction, error) {
+	if err := collector.limiter.Wait(ctx); err != nil {
 		return nil, err
 	}
-	routes, err := service.api.Routes(ctx)
+	routes, err := collector.api.Routes(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("buscar linhas: %w", err)
 	}
-	if err := service.catalogStore.SaveRoutes(ctx, routes); err != nil {
+	if err := collector.catalogStore.SaveRoutes(ctx, routes); err != nil {
 		return nil, err
 	}
 
 	var directions []domain.Direction
 	for _, route := range routes {
-		if err := service.limiter.Wait(ctx); err != nil {
+		if err := collector.limiter.Wait(ctx); err != nil {
 			return nil, err
 		}
-		timetable, err := service.api.Timetable(ctx, route.ID)
+		timetable, err := collector.api.Timetable(ctx, route.ID)
 		if err != nil {
 			slog.Warn("tabela horária indisponível; linha entra na próxima recarga do catálogo",
 				"route", route.ShortName, "error", err)
 			continue
 		}
-		if err := service.catalogStore.SaveTimetable(ctx, timetable); err != nil {
+		if err := collector.catalogStore.SaveTimetable(ctx, timetable); err != nil {
 			return nil, err
 		}
 		directions = append(directions, timetable.Directions...)
@@ -150,24 +150,24 @@ func (service *Service) loadCatalog(ctx context.Context) ([]domain.Direction, er
 // schedule só adiciona sentidos novos. Um sentido que some da API continua
 // na fila e é consultado no intervalo máximo: remover por causa de uma falha
 // passageira deixaria a linha sem coleta até a próxima recarga.
-func (service *Service) schedule(directions []domain.Direction) {
+func (collector *Collector) schedule(directions []domain.Direction) {
 	now := time.Now()
 	for _, direction := range directions {
-		if service.scheduled[direction.TripID] {
+		if collector.scheduled[direction.TripID] {
 			continue
 		}
-		service.scheduled[direction.TripID] = true
-		heap.Push(&service.queue, &directionState{direction: direction, nextPollAt: now})
+		collector.scheduled[direction.TripID] = true
+		heap.Push(&collector.queue, &directionState{direction: direction, nextPollAt: now})
 	}
 }
 
 // refreshCatalogPeriodically carrega os itinerários logo no início (fora da
 // carga inicial, para a coleta de posições não esperar por eles) e depois
 // recarrega catálogo e itinerários a cada CATALOG_REFRESH.
-func (service *Service) refreshCatalogPeriodically(ctx context.Context, directions []domain.Direction) {
-	service.loadItineraries(ctx, directions)
+func (collector *Collector) refreshCatalogPeriodically(ctx context.Context, directions []domain.Direction) {
+	collector.loadItineraries(ctx, directions)
 
-	ticker := time.NewTicker(service.settings.CatalogRefresh)
+	ticker := time.NewTicker(collector.settings.CatalogRefresh)
 	defer ticker.Stop()
 
 	for {
@@ -175,28 +175,28 @@ func (service *Service) refreshCatalogPeriodically(ctx context.Context, directio
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			refreshed, err := service.loadCatalog(ctx)
+			refreshed, err := collector.loadCatalog(ctx)
 			if err != nil {
 				slog.Error("falha ao recarregar catálogo; mantendo o atual", "error", err)
 				continue
 			}
 			select {
-			case service.catalogUpdates <- refreshed:
+			case collector.catalogUpdates <- refreshed:
 			case <-ctx.Done():
 				return
 			}
-			service.loadItineraries(ctx, refreshed)
+			collector.loadItineraries(ctx, refreshed)
 		}
 	}
 }
 
-func (service *Service) loadItineraries(ctx context.Context, directions []domain.Direction) {
+func (collector *Collector) loadItineraries(ctx context.Context, directions []domain.Direction) {
 	saved, stopVisits := 0, 0
 	for _, direction := range directions {
-		if err := service.limiter.Wait(ctx); err != nil {
+		if err := collector.limiter.Wait(ctx); err != nil {
 			return
 		}
-		itinerary, err := service.api.TripDetails(ctx, direction.TripID)
+		itinerary, err := collector.api.TripDetails(ctx, direction.TripID)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -204,7 +204,7 @@ func (service *Service) loadItineraries(ctx context.Context, directions []domain
 			slog.Warn("itinerário indisponível", "trip_id", direction.TripID, "error", err)
 			continue
 		}
-		if err := service.catalogStore.SaveItinerary(ctx, itinerary); err != nil {
+		if err := collector.catalogStore.SaveItinerary(ctx, itinerary); err != nil {
 			slog.Error("falha ao gravar itinerário", "trip_id", direction.TripID, "error", err)
 			continue
 		}
@@ -217,17 +217,17 @@ func (service *Service) loadItineraries(ctx context.Context, directions []domain
 // dispatchUntilDone é o único dono da fila. Um canal nil desabilita o seu
 // case no select: assim jobs só é oferecido quando há sentido vencido e o
 // timer só existe quando há o que esperar.
-func (service *Service) dispatchUntilDone(ctx context.Context) {
+func (collector *Collector) dispatchUntilDone(ctx context.Context) {
 	statsTicker := time.NewTicker(statsInterval)
 	defer statsTicker.Stop()
 
 	for {
 		var jobs chan *directionState
 		var wakeUp <-chan time.Time
-		next := service.queue.peek()
+		next := collector.queue.peek()
 		if next != nil {
 			if wait := time.Until(next.nextPollAt); wait <= 0 {
-				jobs = service.jobs
+				jobs = collector.jobs
 			} else {
 				wakeUp = time.After(wait)
 			}
@@ -237,30 +237,30 @@ func (service *Service) dispatchUntilDone(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case jobs <- next:
-			heap.Pop(&service.queue)
-		case result := <-service.results:
-			service.handleResult(result)
-		case directions := <-service.catalogUpdates:
-			service.schedule(directions)
+			heap.Pop(&collector.queue)
+		case result := <-collector.results:
+			collector.handleResult(result)
+		case directions := <-collector.catalogUpdates:
+			collector.schedule(directions)
 		case <-wakeUp:
 		case <-statsTicker.C:
-			service.reportStats(ctx)
+			collector.reportStats(ctx)
 		}
 	}
 }
 
-func (service *Service) work(ctx context.Context) {
+func (collector *Collector) work(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case state := <-service.jobs:
-			result, ok := service.poll(ctx, state)
+		case state := <-collector.jobs:
+			result, ok := collector.poll(ctx, state)
 			if !ok {
 				return
 			}
 			select {
-			case service.results <- result:
+			case collector.results <- result:
 			case <-ctx.Done():
 				return
 			}
@@ -270,13 +270,13 @@ func (service *Service) work(ctx context.Context) {
 
 // poll devolve ok=false quando o ctx foi cancelado: consulta interrompida
 // pelo desligamento não é registrada como falha da API.
-func (service *Service) poll(ctx context.Context, state *directionState) (pollResult, bool) {
-	if err := service.limiter.Wait(ctx); err != nil {
+func (collector *Collector) poll(ctx context.Context, state *directionState) (pollResult, bool) {
+	if err := collector.limiter.Wait(ctx); err != nil {
 		return pollResult{}, false
 	}
 
 	startedAt := time.Now()
-	positions, err := service.api.Vehicles(ctx, state.direction)
+	positions, err := collector.api.Vehicles(ctx, state.direction)
 	if ctx.Err() != nil {
 		return pollResult{}, false
 	}
@@ -299,29 +299,29 @@ func (service *Service) poll(ctx context.Context, state *directionState) (pollRe
 	return pollResult{state: state, poll: poll, positions: positions, err: err}, true
 }
 
-func (service *Service) handleResult(result pollResult) {
+func (collector *Collector) handleResult(result pollResult) {
 	state := result.state
 	now := time.Now()
 	vehicleCount := len(result.positions)
 
-	service.stats.polls.Add(1)
-	service.stats.positionsReceived.Add(int64(vehicleCount))
+	collector.stats.polls.Add(1)
+	collector.stats.positionsReceived.Add(int64(vehicleCount))
 	if result.err != nil {
-		service.stats.pollErrors.Add(1)
+		collector.stats.pollErrors.Add(1)
 		slog.Warn("falha ao consultar sentido", "trip_id", state.direction.TripID, "error", result.err)
 	}
 
 	if vehicleCount > 0 {
 		if state.emptyStreak == 0 && !state.lastPolledAt.IsZero() {
-			service.stats.recordActiveInterval(result.poll.PolledAt.Sub(state.lastPolledAt))
+			collector.stats.recordActiveInterval(result.poll.PolledAt.Sub(state.lastPolledAt))
 		}
 		state.emptyStreak = 0
 	} else {
 		state.emptyStreak++
 	}
 	state.lastPolledAt = result.poll.PolledAt
-	state.nextPollAt = now.Add(nextInterval(vehicleCount, state.emptyStreak, service.settings))
-	heap.Push(&service.queue, state)
+	state.nextPollAt = now.Add(nextInterval(vehicleCount, state.emptyStreak, collector.settings))
+	heap.Push(&collector.queue, state)
 
-	service.observations <- observation{poll: result.poll, positions: result.positions}
+	collector.observations <- observation{poll: result.poll, positions: result.positions}
 }

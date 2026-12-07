@@ -1,17 +1,16 @@
 version: "2"
 
 linters:
-  # "standard" = errcheck, govet, ineffassign, staticcheck, unused.
   default: standard
   enable:
-    - bodyclose   # resposta HTTP sem Body.Close() vaza conexão
-    - errorlint   # comparar erros com errors.Is/As, não com ==
-    - gocritic    # bugs e estilo comuns
-    - gosec       # problemas de segurança
-    - noctx       # requisição HTTP sem context (não cancela no shutdown)
-    - revive      # sucessor do golint: nomes, docs de exportados
-    - unconvert   # conversões de tipo desnecessárias
-    - unparam     # parâmetros que nunca variam
+    - bodyclose
+    - errorlint
+    - gocritic
+    - gosec
+    - noctx
+    - revive
+    - unconvert
+    - unparam
   exclusions:
     rules:
       # Comentário só onde é necessário; não exigir doc em todo exportado.

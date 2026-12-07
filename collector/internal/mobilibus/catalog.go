@@ -20,17 +20,17 @@ type timetableResponse struct {
 	RouteID   int64 `json:"routeId"`
 	Timetable struct {
 		Trips []struct {
-			TripID      int64  `json:"tripId"`
-			TripDesc    string `json:"tripDesc"`
-			DirectionID int16  `json:"directionId"`
+			TripID          int64  `json:"tripId"`
+			TripDescription string `json:"tripDesc"`
+			DirectionID     int16  `json:"directionId"`
 		} `json:"trips"`
 		Directions []struct {
 			DirectionID int16 `json:"directionId"`
 			Services    []struct {
-				ServiceID  int64  `json:"serviceId"`
-				Desc       string `json:"desc"`
-				Days       []bool `json:"days"`
-				Departures []struct {
+				ServiceID   int64  `json:"serviceId"`
+				Description string `json:"desc"`
+				Days        []bool `json:"days"`
+				Departures  []struct {
 					Departure  string `json:"dep"`
 					Arrival    string `json:"arr"`
 					Wheelchair int    `json:"wa"`
@@ -76,7 +76,7 @@ func (client *Client) Timetable(ctx context.Context, routeID int64) (domain.Time
 				TripID:      trip.TripID,
 				RouteID:     item.RouteID,
 				DirectionID: trip.DirectionID,
-				Headsign:    trip.TripDesc,
+				Headsign:    trip.TripDescription,
 			})
 		}
 
@@ -91,9 +91,9 @@ func (client *Client) Timetable(ctx context.Context, routeID int64) (domain.Time
 					seenServices[service.ServiceID] = true
 					timetable.Services = append(timetable.Services, domain.Service{
 						ID:          service.ServiceID,
-						Description: service.Desc,
+						Description: service.Description,
 						Weekdays:    [7]bool(service.Days),
-						ValidFrom:   domain.ParseValidFrom(service.Desc),
+						ValidFrom:   domain.ParseValidFrom(service.Description),
 					})
 				}
 

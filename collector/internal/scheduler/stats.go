@@ -27,20 +27,20 @@ func (statistics *stats) recordActiveInterval(interval time.Duration) {
 // reportStats registra os números do último minuto e avisa o healthchecks.io
 // se houve pelo menos uma consulta bem-sucedida. Se os avisos param, o
 // healthchecks.io dispara o alerta.
-func (service *Service) reportStats(ctx context.Context) {
-	polls := service.stats.polls.Swap(0)
-	pollErrors := service.stats.pollErrors.Swap(0)
-	received := service.stats.positionsReceived.Swap(0)
-	inserted := service.stats.positionsInserted.Swap(0)
-	intervalTotal := service.stats.activeIntervalTotal.Swap(0)
-	intervalsCount := service.stats.activeIntervalsCount.Swap(0)
+func (collector *Collector) reportStats(ctx context.Context) {
+	polls := collector.stats.polls.Swap(0)
+	pollErrors := collector.stats.pollErrors.Swap(0)
+	received := collector.stats.positionsReceived.Swap(0)
+	inserted := collector.stats.positionsInserted.Swap(0)
+	intervalTotal := collector.stats.activeIntervalTotal.Swap(0)
+	intervalsCount := collector.stats.activeIntervalsCount.Swap(0)
 
 	var averageActiveInterval time.Duration
 	if intervalsCount > 0 {
 		averageActiveInterval = time.Duration(intervalTotal / intervalsCount).Round(time.Second)
 	}
 	activeDirections := 0
-	for _, state := range service.queue {
+	for _, state := range collector.queue {
 		if state.emptyStreak == 0 && !state.lastPolledAt.IsZero() {
 			activeDirections++
 		}
@@ -56,16 +56,16 @@ func (service *Service) reportStats(ctx context.Context) {
 		"positions_inserted", inserted,
 	)
 
-	if service.settings.HealthcheckURL != "" && polls > pollErrors {
-		go service.pingHealthcheck(ctx)
+	if collector.settings.HealthcheckURL != "" && polls > pollErrors {
+		go collector.pingHealthcheck(ctx)
 	}
 }
 
-func (service *Service) pingHealthcheck(ctx context.Context) {
+func (collector *Collector) pingHealthcheck(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, healthcheckTimeout)
 	defer cancel()
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, service.settings.HealthcheckURL, http.NoBody)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, collector.settings.HealthcheckURL, http.NoBody)
 	if err != nil {
 		slog.Error("healthcheck: URL inválida", "error", err)
 		return
