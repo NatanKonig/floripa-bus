@@ -2,9 +2,10 @@
 # O código Go fica em collector/; os alvos de Go entram nele.
 
 GOOSE := go run github.com/pressly/goose/v3/cmd/goose@v3.30.2
+DAY ?= $(shell date +%F)
 TEST_DATABASE_URL ?= postgres://floripa:floripa@localhost:5432/floripa_bus_test?sslmode=disable
 
-.PHONY: up down log psql run test lint format migration
+.PHONY: up down log psql run test lint format migration web web-data web-test
 
 up: ## sobe o Postgres (TimescaleDB + PostGIS) em segundo plano
 	@docker compose up -d postgres
@@ -33,3 +34,13 @@ format: ## formata o código (gofmt + goimports)
 migration: ## cria uma migração: make migration TITLE=create_something
 	@test -n "$(TITLE)" || (echo "Informe o título: make migration TITLE=create_something" && exit 1)
 	@cd collector && $(GOOSE) -dir migrations create $(TITLE) sql
+
+web-data: ## exporta um dia para o timelapse: make web-data DAY=2026-12-07
+	@docker compose exec -T postgres psql -U floripa -d floripa_bus -At -v day=$(DAY) -f - < web/scripts/export-day.sql > web/public/data/day.json
+	@echo "web/public/data/day.json ($(DAY))"
+
+web: ## roda o front em modo desenvolvimento (requer `make web-data`)
+	@cd web && npm install --silent && npx vite
+
+web-test: ## testes do front
+	@cd web && npx vitest run

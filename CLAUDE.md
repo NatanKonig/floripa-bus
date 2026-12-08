@@ -82,6 +82,9 @@ make test      # go test -race; testes de banco usam floripa_bus_test (exige mak
 make lint      # golangci-lint (gofmt + goimports + regras em collector/.golangci.yml)
 make psql      # console SQL do banco de desenvolvimento
 make migration TITLE=create_something
+make web-data  # exporta um dia (DAY=AAAA-MM-DD, padrão hoje) para web/public/data
+make web       # front (Vite) em http://localhost:5173
+make web-test  # testes do front (vitest)
 ```
 
 Camadas: `cmd/collector/main.go` (só monta) → `internal/scheduler` (núcleo:

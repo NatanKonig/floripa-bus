@@ -1,0 +1,27 @@
+html, body, #map { margin: 0; height: 100%; background: #0b0e14; }
+body { font-family: system-ui, sans-serif; color: #e6e6e6; overflow: hidden; }
+
+#loading { position: absolute; inset: 0; display: grid; place-items: center; font-size: 18px; }
+
+#panel {
+  position: absolute; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom));
+  transform: translateX(-50%); width: min(680px, calc(100vw - 24px)); box-sizing: border-box;
+  display: grid; gap: 8px; padding: 10px 14px; border-radius: 12px;
+  background: rgba(15, 18, 26, 0.82); backdrop-filter: blur(8px);
+}
+#panel .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#clock { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#count { opacity: 0.7; flex: 1; }
+#panel button, #panel select, #panel input[type=search] {
+  font: inherit; color: inherit; background: #1d2230; border: 1px solid #2c3344; border-radius: 8px;
+  padding: 6px 10px; min-height: 36px;
+}
+#play { width: 44px; font-size: 16px; }
+#route { width: 80px; }
+#time { width: 100%; accent-color: #ffc100; }
+
+@media (max-width: 520px) {
+  .maplibregl-ctrl-bottom-right { top: 0; bottom: auto; }
+  #clock { font-size: 22px; }
+  #count { flex-basis: 100%; order: 5; }
+}

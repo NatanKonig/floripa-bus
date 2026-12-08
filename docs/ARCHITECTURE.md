@@ -423,6 +423,20 @@ extra, feriado ou tabela errada. Dentro da janela o sentido vazio segue no
 backoff normal: essas consultas são a evidência de viagem que não rodou (D5).
 Sentido com ônibus não muda: `ACTIVE_INTERVAL` até a viagem acabar.
 
+**D13. Front em `web/`: TypeScript + Vite, sem framework de UI; MapLibre + deck.gl.**
+Tela cheia com poucos controles não precisa de React; o deck.gl tem API própria
+sem React e desenha na GPU (`TripsLayer` para rastros no tempo), intercalado
+no MapLibre (mapa vetorial sem chave, estilo escuro do OpenFreeMap, relevo por
+hillshade). O navegador nunca recebe dado bruto: cada leitura vira (segundos
+desde 00:00, fração percorrida do trajeto), e o cliente reconstrói o caminho
+cortando o desenho do sentido entre leituras, com o horário interpolado pela
+distância, então o ônibus anda pela rua. Leituras acima de 90 km/h (projeção
+errada em trajeto que passa duas vezes no mesmo lugar) são descartadas e
+buracos de mais de 5 min quebram a viagem. Um dia: 5,8 MB de JSON (1,8 MB com
+gzip), 8 mil viagens, 660 mil vértices, montados em ~0,1 s. Medido: 60 fps no
+pico (320 ônibus) em 1080p e em viewport de celular com CPU 4× mais lenta.
+MapLibre fica na 5.x: a 6.x não carrega o worker com o Vite.
+
 ## Perguntas em aberto (medir, não chutar)
 
 - Feriado usa qual calendário? A API não informa; conferir com dados de um feriado.

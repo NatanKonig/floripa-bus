@@ -7,3 +7,7 @@ collector.py
 *.local.md
 # binários
 bin/
+# front: dependências, build e dados gerados do banco
+web/node_modules/
+web/dist/
+web/public/data/
