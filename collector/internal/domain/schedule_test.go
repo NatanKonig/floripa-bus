@@ -1,0 +1,69 @@
+package domain
+
+import (
+	"testing"
+	"time"
+)
+
+func TestScheduleExpectedFrom(t *testing.T) {
+	location, err := time.LoadLocation(TimeZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	weekdays := [7]bool{false, true, true, true, true, true, false}
+	saturdays := [7]bool{false, false, false, false, false, false, true}
+	timetable := Timetable{
+		Services: []Service{
+			service(100, "Dias Úteis - Convencional (18-08-2026)", weekdays),
+			service(101, "Dias Úteis - Convencional (23-11-2026)", weekdays),
+			service(102, "Dias Úteis - Convencional (14-12-2026)", weekdays),
+			service(200, "Sábados - Convencional (23-11-2026)", saturdays),
+		},
+		Departures: []ScheduledDeparture{
+			departure(100, "06:00", "07:00"),
+			departure(101, "08:00", "09:00"),
+			departure(101, "23:50", "24:40"),
+			departure(102, "05:00", "06:00"),
+			departure(200, "10:00", "11:00"),
+		},
+	}
+	schedule := NewSchedule([]Timetable{timetable}, location)
+	direction := Direction{TripID: 1, RouteID: 1, DirectionID: 0}
+
+	testCases := []struct {
+		name string
+		now  string
+		want string
+	}{
+		{"antes da janela; versão antiga e futura ignoradas", "2026-12-07 05:00:00", "2026-12-07 07:45:00"},
+		{"dentro da janela", "2026-12-07 08:30:00", "2026-12-07 08:30:00"},
+		{"depois da janela, espera a última do dia", "2026-12-07 09:40:00", "2026-12-07 23:35:00"},
+		{"viagem do dia anterior que passa da meia-noite", "2026-12-08 00:20:00", "2026-12-08 00:20:00"},
+		{"sábado usa só a tabela de sábado", "2026-12-12 09:00:00", "2026-12-12 09:45:00"},
+		{"versão nova entra em vigor no dia seguinte", "2026-12-13 12:00:00", "2026-12-14 04:45:00"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			now := mustParseLocalTime(t, testCase.now, location)
+			want := mustParseLocalTime(t, testCase.want, location)
+			if got := schedule.ExpectedFrom(direction, now); !got.Equal(want) {
+				t.Errorf("ExpectedFrom(%s) = %v, esperado %v", testCase.now, got, want)
+			}
+		})
+	}
+
+	withoutDepartures := Direction{TripID: 2, RouteID: 1, DirectionID: 1}
+	if got := schedule.ExpectedFrom(withoutDepartures, time.Now()); !got.IsZero() {
+		t.Errorf("ExpectedFrom(sentido sem partidas) = %v, esperado zero", got)
+	}
+}
+
+func service(id int64, description string, weekdays [7]bool) Service {
+	return Service{ID: id, Description: description, Weekdays: weekdays, ValidFrom: ParseValidFrom(description)}
+}
+
+func departure(serviceID int64, departureClock, arrivalClock string) ScheduledDeparture {
+	departureTime, _ := ParseClock(departureClock)
+	arrivalTime, _ := ParseClock(arrivalClock)
+	return ScheduledDeparture{RouteID: 1, DirectionID: 0, ServiceID: serviceID, Departure: departureTime, Arrival: arrivalTime}
+}

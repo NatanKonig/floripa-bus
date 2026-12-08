@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 	_ "time/tzdata" // embute o banco de fusos: a imagem distroless não tem /usr/share/zoneinfo
 
 	"github.com/NatanKonig/floripa-bus/collector/internal/config"
+	"github.com/NatanKonig/floripa-bus/collector/internal/domain"
 	"github.com/NatanKonig/floripa-bus/collector/internal/mobilibus"
 	"github.com/NatanKonig/floripa-bus/collector/internal/postgres"
 	"github.com/NatanKonig/floripa-bus/collector/internal/scheduler"
@@ -43,6 +45,11 @@ func run() error {
 	}
 	slog.Info("banco pronto", "migrations_applied", applied)
 
+	location, err := time.LoadLocation(domain.TimeZone)
+	if err != nil {
+		return err
+	}
+
 	client, err := mobilibus.NewClient(settings.MobilibusBaseURL, settings.ProjectID)
 	if err != nil {
 		return err
@@ -53,6 +60,7 @@ func run() error {
 		postgres.NewCatalogRepository(database),
 		postgres.NewObservationRepository(database),
 		settings,
+		location,
 	)
 	slog.Info("coletor iniciado",
 		"requests_per_second", settings.RequestsPerSecond,

@@ -75,6 +75,18 @@ func TestParseValidFrom(t *testing.T) {
 	}
 }
 
+func TestServiceFamily(t *testing.T) {
+	testCases := []struct{ input, want string }{
+		{"Dias Úteis - Convencional (23-11-2026)", "Dias Úteis - Convencional"},
+		{"Sábados - Convencional", "Sábados - Convencional"},
+	}
+	for _, testCase := range testCases {
+		if got := ServiceFamily(testCase.input); got != testCase.want {
+			t.Errorf("ServiceFamily(%q) = %q, esperado %q", testCase.input, got, testCase.want)
+		}
+	}
+}
+
 func mustParseLocalTime(t *testing.T, value string, location *time.Location) time.Time {
 	t.Helper()
 	parsed, err := time.ParseInLocation("2006-01-02 15:04:05", value, location)

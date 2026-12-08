@@ -65,3 +65,9 @@ func ParseValidFrom(description string) *time.Time {
 	}
 	return &date
 }
+
+// ServiceFamily é a descrição de uma tabela horária sem a data de vigência:
+// as versões de uma mesma tabela têm a mesma família.
+func ServiceFamily(description string) string {
+	return strings.TrimSpace(validFromPattern.ReplaceAllString(description, ""))
+}

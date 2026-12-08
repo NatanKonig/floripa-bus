@@ -28,8 +28,7 @@ type Client struct {
 }
 
 func NewClient(baseURL string, projectID int) (*Client, error) {
-	// A API devolve horários locais sem fuso.
-	location, err := time.LoadLocation("America/Sao_Paulo")
+	location, err := time.LoadLocation(domain.TimeZone)
 	if err != nil {
 		return nil, fmt.Errorf("carregar fuso horário: %w", err)
 	}

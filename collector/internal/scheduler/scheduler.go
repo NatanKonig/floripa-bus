@@ -50,6 +50,11 @@ type pollResult struct {
 	err       error
 }
 
+type catalog struct {
+	directions []domain.Direction
+	schedule   domain.Schedule
+}
+
 type observation struct {
 	poll      domain.Poll
 	positions []domain.VehiclePosition
@@ -60,50 +65,54 @@ type Collector struct {
 	catalogStore     CatalogStore
 	observationStore ObservationStore
 	settings         config.Config
+	location         *time.Location
 	limiter          *rate.Limiter
 	flushInterval    time.Duration
 
 	// Pertencem só à goroutine do dispatch; nenhuma outra os acessa.
 	queue     directionQueue
 	scheduled map[int64]bool
+	schedule  domain.Schedule
 
 	jobs           chan *directionState
 	results        chan pollResult
 	observations   chan observation
-	catalogUpdates chan []domain.Direction
+	catalogUpdates chan catalog
 	stats          stats
 }
 
-func New(api API, catalogStore CatalogStore, observationStore ObservationStore, settings config.Config) *Collector {
+func New(api API, catalogStore CatalogStore, observationStore ObservationStore, settings config.Config, location *time.Location) *Collector {
 	return &Collector{
 		api:              api,
 		catalogStore:     catalogStore,
 		observationStore: observationStore,
 		settings:         settings,
+		location:         location,
 		limiter:          rate.NewLimiter(rate.Limit(settings.RequestsPerSecond), 1),
 		flushInterval:    defaultFlushInterval,
 		scheduled:        map[int64]bool{},
 		jobs:             make(chan *directionState),
 		results:          make(chan pollResult),
 		observations:     make(chan observation, 1024),
-		catalogUpdates:   make(chan []domain.Direction),
+		catalogUpdates:   make(chan catalog),
 	}
 }
 
 // Run coleta até o ctx ser cancelado e então grava o que estiver pendente.
 func (collector *Collector) Run(ctx context.Context) error {
-	directions, err := collector.loadCatalog(ctx)
+	loaded, err := collector.loadCatalog(ctx)
 	if err != nil {
 		return fmt.Errorf("carregar catálogo: %w", err)
 	}
-	collector.schedule(directions)
+	collector.schedule = loaded.schedule
+	collector.enqueue(loaded.directions)
 
 	var writer, workers, background sync.WaitGroup
 	writer.Go(collector.writeObservations)
 	for range collector.settings.Workers {
 		workers.Go(func() { collector.work(ctx) })
 	}
-	background.Go(func() { collector.refreshCatalogPeriodically(ctx, directions) })
+	background.Go(func() { collector.refreshCatalogPeriodically(ctx, loaded.directions) })
 	background.Go(func() { collector.pollAlertsPeriodically(ctx) })
 
 	collector.dispatchUntilDone(ctx)
@@ -115,22 +124,23 @@ func (collector *Collector) Run(ctx context.Context) error {
 	return nil
 }
 
-func (collector *Collector) loadCatalog(ctx context.Context) ([]domain.Direction, error) {
+func (collector *Collector) loadCatalog(ctx context.Context) (catalog, error) {
 	if err := collector.limiter.Wait(ctx); err != nil {
-		return nil, err
+		return catalog{}, err
 	}
 	routes, err := collector.api.Routes(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("buscar linhas: %w", err)
+		return catalog{}, fmt.Errorf("buscar linhas: %w", err)
 	}
 	if err := collector.catalogStore.SaveRoutes(ctx, routes); err != nil {
-		return nil, err
+		return catalog{}, err
 	}
 
 	var directions []domain.Direction
+	var timetables []domain.Timetable
 	for _, route := range routes {
 		if err := collector.limiter.Wait(ctx); err != nil {
-			return nil, err
+			return catalog{}, err
 		}
 		timetable, err := collector.api.Timetable(ctx, route.ID)
 		if err != nil {
@@ -144,19 +154,20 @@ func (collector *Collector) loadCatalog(ctx context.Context) ([]domain.Direction
 			continue
 		}
 		directions = append(directions, timetable.Directions...)
+		timetables = append(timetables, timetable)
 	}
 
 	if len(directions) == 0 {
-		return nil, errors.New("nenhum sentido encontrado")
+		return catalog{}, errors.New("nenhum sentido encontrado")
 	}
 	slog.Info("catálogo carregado", "routes", len(routes), "directions", len(directions))
-	return directions, nil
+	return catalog{directions: directions, schedule: domain.NewSchedule(timetables, collector.location)}, nil
 }
 
-// schedule só adiciona sentidos novos. Um sentido que some da API continua
+// enqueue só adiciona sentidos novos. Um sentido que some da API continua
 // na fila e é consultado no intervalo máximo: remover por causa de uma falha
 // passageira deixaria a linha sem coleta até a próxima recarga.
-func (collector *Collector) schedule(directions []domain.Direction) {
+func (collector *Collector) enqueue(directions []domain.Direction) {
 	now := time.Now()
 	for _, direction := range directions {
 		if collector.scheduled[direction.TripID] {
@@ -191,7 +202,7 @@ func (collector *Collector) refreshCatalogPeriodically(ctx context.Context, dire
 			case <-ctx.Done():
 				return
 			}
-			collector.loadItineraries(ctx, refreshed)
+			collector.loadItineraries(ctx, refreshed.directions)
 		}
 	}
 }
@@ -278,8 +289,9 @@ func (collector *Collector) dispatchUntilDone(ctx context.Context) {
 			heap.Pop(&collector.queue)
 		case result := <-collector.results:
 			collector.handleResult(result)
-		case directions := <-collector.catalogUpdates:
-			collector.schedule(directions)
+		case refreshed := <-collector.catalogUpdates:
+			collector.schedule = refreshed.schedule
+			collector.enqueue(refreshed.directions)
 		case <-wakeUp:
 		case <-statsTicker.C:
 			collector.reportStats(ctx)
@@ -358,7 +370,11 @@ func (collector *Collector) handleResult(result pollResult) {
 		state.emptyStreak++
 	}
 	state.lastPolledAt = result.poll.PolledAt
-	state.nextPollAt = now.Add(nextInterval(vehicleCount, state.emptyStreak, collector.settings))
+	var expectedFrom time.Time
+	if vehicleCount == 0 {
+		expectedFrom = collector.schedule.ExpectedFrom(state.direction, now)
+	}
+	state.nextPollAt = nextPollAt(now, vehicleCount, state.emptyStreak, expectedFrom, collector.settings)
 	heap.Push(&collector.queue, state)
 
 	collector.observations <- observation{poll: result.poll, positions: result.positions}

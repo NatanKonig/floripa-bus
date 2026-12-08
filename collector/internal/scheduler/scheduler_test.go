@@ -19,10 +19,13 @@ const (
 )
 
 // fakeAPI tem duas linhas. A linha 1 tem um sentido sempre com ônibus e outro
-// sempre vazio; a linha 2 tem um sentido sempre vazio.
+// sempre vazio; a linha 2 tem um sentido sempre vazio. Toda partida vai de 00:00
+// a 24:00, então os sentidos vazios estão sempre dentro da janela da tabela,
+// exceto a linha 2 quando routeWithoutDepartures.
 type fakeAPI struct {
-	mutex sync.Mutex
-	calls map[int64]int
+	mutex                  sync.Mutex
+	calls                  map[int64]int
+	routeWithoutDepartures bool
 }
 
 func (api *fakeAPI) Routes(context.Context) ([]domain.Route, error) {
@@ -30,13 +33,26 @@ func (api *fakeAPI) Routes(context.Context) ([]domain.Route, error) {
 }
 
 func (api *fakeAPI) Timetable(_ context.Context, routeID int64) (domain.Timetable, error) {
-	if routeID == 2 {
-		return domain.Timetable{Directions: []domain.Direction{{TripID: otherRouteTripID, RouteID: 2}}}, nil
+	everyDay := []domain.Service{{ID: 1, Weekdays: [7]bool{true, true, true, true, true, true, true}}}
+	allDay := func(directionID int16) domain.ScheduledDeparture {
+		return domain.ScheduledDeparture{RouteID: routeID, DirectionID: directionID, ServiceID: 1, Arrival: 24 * time.Hour}
 	}
-	return domain.Timetable{Directions: []domain.Direction{
-		{TripID: activeTripID, RouteID: 1, DirectionID: 0},
-		{TripID: idleTripID, RouteID: 1, DirectionID: 1},
-	}}, nil
+	if routeID == 2 {
+		timetable := domain.Timetable{Directions: []domain.Direction{{TripID: otherRouteTripID, RouteID: 2}}}
+		if !api.routeWithoutDepartures {
+			timetable.Services = everyDay
+			timetable.Departures = []domain.ScheduledDeparture{allDay(0)}
+		}
+		return timetable, nil
+	}
+	return domain.Timetable{
+		Directions: []domain.Direction{
+			{TripID: activeTripID, RouteID: 1, DirectionID: 0},
+			{TripID: idleTripID, RouteID: 1, DirectionID: 1},
+		},
+		Services:   everyDay,
+		Departures: []domain.ScheduledDeparture{allDay(0), allDay(1)},
+	}, nil
 }
 
 func (api *fakeAPI) Vehicles(_ context.Context, direction domain.Direction) ([]domain.VehiclePosition, error) {
@@ -153,7 +169,7 @@ func runFor(t *testing.T, collector *Collector, duration time.Duration) {
 func TestRunPollsActiveDirectionsMoreOften(t *testing.T) {
 	api := &fakeAPI{calls: map[int64]int{}}
 	store := &fakeObservationStore{}
-	collector := New(api, newFakeCatalogStore(), store, testSettings())
+	collector := New(api, newFakeCatalogStore(), store, testSettings(), time.UTC)
 	collector.flushInterval = 20 * time.Millisecond
 
 	runFor(t, collector, 500*time.Millisecond)
@@ -172,10 +188,24 @@ func TestRunPollsActiveDirectionsMoreOften(t *testing.T) {
 	}
 }
 
+func TestRunWaitsForTimetableWhenDirectionHasNoDepartures(t *testing.T) {
+	api := &fakeAPI{calls: map[int64]int{}, routeWithoutDepartures: true}
+	collector := New(api, newFakeCatalogStore(), &fakeObservationStore{}, testSettings(), time.UTC)
+
+	runFor(t, collector, 400*time.Millisecond)
+
+	if got := api.callsFor(otherRouteTripID); got != 1 {
+		t.Errorf("consultas do sentido sem partidas = %d, esperado 1 (só a do boot)", got)
+	}
+	if got := api.callsFor(idleTripID); got < 2 {
+		t.Errorf("consultas do sentido vazio com partidas = %d, esperado ao menos 2", got)
+	}
+}
+
 func TestRunKeepsObservationsWhileDatabaseIsDown(t *testing.T) {
 	api := &fakeAPI{calls: map[int64]int{}}
 	store := &fakeObservationStore{failures: 5}
-	collector := New(api, newFakeCatalogStore(), store, testSettings())
+	collector := New(api, newFakeCatalogStore(), store, testSettings(), time.UTC)
 	collector.flushInterval = 20 * time.Millisecond
 
 	runFor(t, collector, 400*time.Millisecond)
@@ -210,6 +240,31 @@ func TestNextInterval(t *testing.T) {
 	}
 }
 
+func TestNextPollAt(t *testing.T) {
+	settings := config.Config{ActiveInterval: 20 * time.Second, IdleMin: time.Minute, IdleMax: 5 * time.Minute}
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	testCases := []struct {
+		name         string
+		vehicleCount int
+		expectedFrom time.Time
+		want         time.Time
+	}{
+		{"com ônibus ignora a tabela", 2, time.Time{}, now.Add(20 * time.Second)},
+		{"vazio dentro da janela", 0, now, now.Add(time.Minute)},
+		{"vazio com janela em 10 min", 0, now.Add(10 * time.Minute), now.Add(10 * time.Minute)},
+		{"vazio com janela daqui a horas", 0, now.Add(3 * time.Hour), now.Add(safetyInterval)},
+		{"vazio sem janela", 0, time.Time{}, now.Add(safetyInterval)},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := nextPollAt(now, testCase.vehicleCount, 1, testCase.expectedFrom, settings)
+			if !got.Equal(testCase.want) {
+				t.Errorf("nextPollAt(%v) = +%v, esperado +%v", testCase.expectedFrom, got.Sub(now), testCase.want.Sub(now))
+			}
+		})
+	}
+}
+
 func TestDirectionQueueOrder(t *testing.T) {
 	now := time.Now()
 	var queue directionQueue
@@ -227,7 +282,7 @@ func TestDirectionQueueOrder(t *testing.T) {
 func TestRunLoadsItinerariesAndAlertsWithoutBlockingPolls(t *testing.T) {
 	api := &fakeAPI{calls: map[int64]int{}}
 	catalogStore := newFakeCatalogStore()
-	collector := New(api, catalogStore, &fakeObservationStore{}, testSettings())
+	collector := New(api, catalogStore, &fakeObservationStore{}, testSettings(), time.UTC)
 
 	runFor(t, collector, 200*time.Millisecond)
 
@@ -247,13 +302,13 @@ func TestRunLoadsItinerariesAndAlertsWithoutBlockingPolls(t *testing.T) {
 func TestLoadCatalogSkipsRouteThatFailsToSave(t *testing.T) {
 	catalogStore := newFakeCatalogStore()
 	catalogStore.failingRouteID = 2
-	collector := New(&fakeAPI{calls: map[int64]int{}}, catalogStore, &fakeObservationStore{}, testSettings())
+	collector := New(&fakeAPI{calls: map[int64]int{}}, catalogStore, &fakeObservationStore{}, testSettings(), time.UTC)
 
-	got, err := collector.loadCatalog(t.Context())
+	loaded, err := collector.loadCatalog(t.Context())
 	if err != nil {
 		t.Fatalf("loadCatalog() = %v, esperado seguir sem a linha que falhou", err)
 	}
-	if len(got) != 2 || got[0].RouteID != 1 || got[1].RouteID != 1 {
+	if got := loaded.directions; len(got) != 2 || got[0].RouteID != 1 || got[1].RouteID != 1 {
 		t.Errorf("loadCatalog() = %+v, esperado só os 2 sentidos da linha 1", got)
 	}
 }
