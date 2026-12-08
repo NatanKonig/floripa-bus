@@ -91,14 +91,16 @@ Cada sentido tem `next_poll_at` e `empty_streak`. Uma **fila de prioridade**
 | --------------------------- | ------------------------------------------ |
 | ≥ 1 ônibus                | 20 s (`ACTIVE_INTERVAL`)                 |
 | vazio (1ª, 2ª, 3ª… vez) | 60 s → 120 s → 300 s (teto `IDLE_MAX`) |
+| vazio, fora da janela da tabela horária | início da próxima janela, no máximo 30 min (D12) |
 | erro HTTP / timeout         | backoff igual ao vazio + log de erro       |
 
 Propriedade importante: se o orçamento não der conta (pico), **ninguém é
 abandonado**. A fila só anda mais devagar e todos atrasam por igual. O
 intervalo *efetivo* é métrica exportada. Assim sabemos a resolução real de cada hora.
 
-Melhoria planejada (fase 2): usar a tabela horária para "acordar" um sentido
-vazio quando há partida programada nos próximos minutos.
+A janela de um sentido vai de 15 min antes de cada partida programada até
+30 min depois da chegada, pelo calendário vigente (§5.1). Fora dela, o sentido
+vazio dorme até a próxima janela (D12).
 
 ### 4.3 Detalhes que viram bug se ignorados
 
@@ -409,10 +411,25 @@ desviada" ou "o serviço mudou". Conteúdo atualizado por upsert; `last_seen_at`
 mostra até quando o alerta ficou publicado. `affectedEntities.stops` sempre veio
 vazio e não é gravado até aparecer.
 
+**D12. Sentido vazio só é vigiado de perto dentro da janela da tabela horária.**
+Medido em 07/12/2026 (6h–19h): 25,5% das consultas voltavam vazias, e no pico
+(~180–195 sentidos ativos) o teto de 4 req/s deixava cada ônibus a ~60 s. A
+janela (partida −15 min até chegada +30 min, calendário vigente) é calculada
+no domínio (`domain.Schedule`) a partir das tabelas que o catálogo já carrega,
+sem consulta ao banco. Simulada nos dados do dia: corta ~40% das consultas
+vazias, e só 91 de 139 mil leituras com ônibus caíram fora da janela (0,07%).
+Fora da janela fica uma consulta de segurança a cada 30 min, para viagem
+extra, feriado ou tabela errada. Dentro da janela o sentido vazio segue no
+backoff normal: essas consultas são a evidência de viagem que não rodou (D5).
+Sentido com ônibus não muda: `ACTIVE_INTERVAL` até a viagem acabar.
+
 ## Perguntas em aberto (medir, não chutar)
 
 - Feriado usa qual calendário? A API não informa; conferir com dados de um feriado.
-- Quantos sentidos ficam ativos no pico (seg 7–8 h)? Isso define se 4 req/s chega a ~30 s de resolução.
+- A página web pública de horários do operador consulta posições **por linha**
+  (todos os sentidos numa requisição, ~123 linhas ativas no pico contra ~181
+  sentidos), mas sem `startTime`, `seq`, `percTravelled` nem `delay`. Vale um
+  híbrido (posição pela linha, viagem pelo `vehicles`)? Medir antes.
 - De quanto em quanto tempo o GPS do ônibus atualiza `positionTime`? Consultar mais rápido que isso é desperdício.
 - O GPS de quem não aparece no feed está desligado ou o ônibus não saiu? Sem
   isso, "não rodou" ≠ "rodou com GPS desligado" (ver CLAUDE.md, cuidados).
