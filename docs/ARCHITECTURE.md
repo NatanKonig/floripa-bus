@@ -92,6 +92,7 @@ Cada sentido tem `next_poll_at` e `empty_streak`. Uma **fila de prioridade**
 | ≥ 1 ônibus                | 20 s (`ACTIVE_INTERVAL`)                 |
 | vazio (1ª, 2ª, 3ª… vez) | 60 s → 120 s → 300 s (teto `IDLE_MAX`) |
 | vazio, fora da janela da tabela horária | início da próxima janela, no máximo 30 min (D12) |
+| vazio, passou uma partida programada | 1 min depois da partida; o backoff recomeça (D14) |
 | erro HTTP / timeout         | backoff igual ao vazio + log de erro       |
 
 Propriedade importante: se o orçamento não der conta (pico), **ninguém é
@@ -436,6 +437,16 @@ buracos de mais de 5 min quebram a viagem. Um dia: 5,8 MB de JSON (1,8 MB com
 gzip), 8 mil viagens, 660 mil vértices, montados em ~0,1 s. Medido: 60 fps no
 pico (320 ônibus) em 1080p e em viewport de celular com CPU 4× mais lenta.
 MapLibre fica na 5.x: a 6.x não carrega o worker com o Vite.
+
+**D14. Sentido vazio é consultado logo depois de cada partida programada.**
+Medido de 08 a 10/12/2026: dentro da janela (D12), o sentido vazio ficava no
+backoff de até 300 s e, no pico, a fila somava mais. 36% das viagens (9,9 mil)
+só eram vistas 4 a 10 min depois da partida, com ~17% do trajeto já feito,
+contra ~7% nas consultadas em dia. Nessas últimas, o ônibus aparece no feed
+43 s depois da partida (p25) e 97 s (mediana). Por isso o sentido vazio é
+consultado 1 min depois de cada partida programada e o backoff recomeça do
+`IDLE_MIN`: partida +1, +2, +4, +8 min. Custo estimado: ~200 partidas por hora
+em sentidos vazios no pico, +2 consultas cada, ~0,1 req/s (3% do teto).
 
 ## Perguntas em aberto (medir, não chutar)
 
