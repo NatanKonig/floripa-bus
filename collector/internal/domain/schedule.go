@@ -51,32 +51,54 @@ func NewSchedule(timetables []Timetable, location *time.Location) Schedule {
 
 // ExpectedFrom devolve a partir de quando o sentido deve ter ônibus: now se
 // está dentro de uma janela, o início da próxima, ou zero se não há nenhuma.
-// Olha também o dia de operação anterior, porque partidas como "24:30"
-// pertencem a ele.
 func (schedule Schedule) ExpectedFrom(direction Direction, now time.Time) time.Time {
+	var next time.Time
+	inside := false
+	schedule.eachDeparture(direction, now, func(operatingDay time.Time, departure ScheduledDeparture) {
+		start := operatingDay.Add(departure.Departure - windowLead)
+		end := operatingDay.Add(departure.Arrival + windowTail)
+		switch {
+		case now.Before(start):
+			if next.IsZero() || start.Before(next) {
+				next = start
+			}
+		case now.Before(end):
+			inside = true
+		}
+	})
+	if inside {
+		return now
+	}
+	return next
+}
+
+// NextDeparture devolve a próxima partida programada depois de now, ou zero se
+// não há nenhuma.
+func (schedule Schedule) NextDeparture(direction Direction, now time.Time) time.Time {
+	var next time.Time
+	schedule.eachDeparture(direction, now, func(operatingDay time.Time, departure ScheduledDeparture) {
+		at := operatingDay.Add(departure.Departure)
+		if at.After(now) && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
+	})
+	return next
+}
+
+// eachDeparture visita as partidas do sentido pelo calendário vigente. Olha
+// também o dia de operação anterior, porque partidas como "24:30" pertencem a ele.
+func (schedule Schedule) eachDeparture(direction Direction, now time.Time, visit func(operatingDay time.Time, departure ScheduledDeparture)) {
 	departures := schedule.departures[routeDirection{direction.RouteID, direction.DirectionID}]
 	local := now.In(schedule.location)
-	var next time.Time
 	for dayOffset := -1; dayOffset <= 1; dayOffset++ {
 		operatingDay := time.Date(local.Year(), local.Month(), local.Day()+dayOffset, 0, 0, 0, 0, schedule.location)
 		effective := schedule.effectiveServices(direction.RouteID, operatingDay)
 		for _, departure := range departures {
-			if !effective[departure.ServiceID] {
-				continue
-			}
-			start := operatingDay.Add(departure.Departure - windowLead)
-			end := operatingDay.Add(departure.Arrival + windowTail)
-			switch {
-			case now.Before(start):
-				if next.IsZero() || start.Before(next) {
-					next = start
-				}
-			case now.Before(end):
-				return now
+			if effective[departure.ServiceID] {
+				visit(operatingDay, departure)
 			}
 		}
 	}
-	return next
 }
 
 // effectiveServices aplica o calendário vigente: a API devolve também as

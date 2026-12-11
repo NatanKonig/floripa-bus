@@ -5,7 +5,10 @@ import (
 	"time"
 )
 
-func TestScheduleExpectedFrom(t *testing.T) {
+// testSchedule tem uma versão antiga, uma vigente e uma futura dos dias
+// úteis, mais a tabela de sábado.
+func testSchedule(t *testing.T) (Schedule, *time.Location) {
+	t.Helper()
 	location, err := time.LoadLocation(TimeZone)
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +30,11 @@ func TestScheduleExpectedFrom(t *testing.T) {
 			departure(200, "10:00", "11:00"),
 		},
 	}
-	schedule := NewSchedule([]Timetable{timetable}, location)
+	return NewSchedule([]Timetable{timetable}, location), location
+}
+
+func TestScheduleExpectedFrom(t *testing.T) {
+	schedule, location := testSchedule(t)
 	direction := Direction{TripID: 1, RouteID: 1, DirectionID: 0}
 
 	testCases := []struct {
@@ -55,6 +62,37 @@ func TestScheduleExpectedFrom(t *testing.T) {
 	withoutDepartures := Direction{TripID: 2, RouteID: 1, DirectionID: 1}
 	if got := schedule.ExpectedFrom(withoutDepartures, time.Now()); !got.IsZero() {
 		t.Errorf("ExpectedFrom(sentido sem partidas) = %v, esperado zero", got)
+	}
+}
+
+func TestScheduleNextDeparture(t *testing.T) {
+	schedule, location := testSchedule(t)
+	direction := Direction{TripID: 1, RouteID: 1, DirectionID: 0}
+
+	testCases := []struct {
+		name string
+		now  string
+		want string
+	}{
+		{"antes da primeira; versão antiga e futura ignoradas", "2026-12-07 05:00:00", "2026-12-07 08:00:00"},
+		{"na hora da partida, espera a seguinte", "2026-12-07 08:00:00", "2026-12-07 23:50:00"},
+		{"depois da última do dia, vai para o dia seguinte", "2026-12-07 23:55:00", "2026-12-08 08:00:00"},
+		{"sábado usa só a tabela de sábado", "2026-12-12 09:00:00", "2026-12-12 10:00:00"},
+		{"versão nova entra em vigor no dia seguinte", "2026-12-13 12:00:00", "2026-12-14 05:00:00"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			now := mustParseLocalTime(t, testCase.now, location)
+			want := mustParseLocalTime(t, testCase.want, location)
+			if got := schedule.NextDeparture(direction, now); !got.Equal(want) {
+				t.Errorf("NextDeparture(%s) = %v, esperado %v", testCase.now, got, want)
+			}
+		})
+	}
+
+	withoutDepartures := Direction{TripID: 2, RouteID: 1, DirectionID: 1}
+	if got := schedule.NextDeparture(withoutDepartures, time.Now()); !got.IsZero() {
+		t.Errorf("NextDeparture(sentido sem partidas) = %v, esperado zero", got)
 	}
 }
 

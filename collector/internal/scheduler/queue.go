@@ -11,6 +11,8 @@ type directionState struct {
 	nextPollAt   time.Time
 	lastPolledAt time.Time
 	emptyStreak  int
+	// nextDeparture é a próxima partida programada vista na última consulta vazia.
+	nextDeparture time.Time
 }
 
 // directionQueue é uma fila de prioridade (via container/heap) que entrega

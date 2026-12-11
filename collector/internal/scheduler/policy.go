@@ -26,16 +26,40 @@ func nextInterval(vehicleCount, emptyStreak int, settings config.Config) time.Du
 // horária, para não perder viagem extra, de feriado ou fora do programado.
 const safetyInterval = 30 * time.Minute
 
+// firstSightingLag é quanto esperar depois da partida programada: medido, o
+// ônibus aparece no feed 97 s depois da partida na mediana (D14).
+const firstSightingLag = time.Minute
+
 // nextPollAt adia o sentido vazio até a próxima janela da tabela horária
-// (expectedFrom zero = nenhuma janela), sem passar de safetyInterval.
-func nextPollAt(now time.Time, vehicleCount, emptyStreak int, expectedFrom time.Time, settings config.Config) time.Time {
+// (expectedFrom zero = nenhuma janela), sem passar de safetyInterval, e o
+// antecipa para logo depois da próxima partida (nextDeparture zero = nenhuma).
+func nextPollAt(now time.Time, vehicleCount, emptyStreak int, expectedFrom, nextDeparture time.Time, settings config.Config) time.Time {
 	backoff := now.Add(nextInterval(vehicleCount, emptyStreak, settings))
-	if vehicleCount > 0 || (!expectedFrom.IsZero() && !expectedFrom.After(backoff)) {
+	if vehicleCount > 0 {
 		return backoff
 	}
-	safety := now.Add(safetyInterval)
-	if expectedFrom.IsZero() || expectedFrom.After(safety) {
-		return safety
+	at := backoff
+	if expectedFrom.IsZero() || expectedFrom.After(backoff) {
+		at = now.Add(safetyInterval)
+		if !expectedFrom.IsZero() && expectedFrom.Before(at) {
+			at = expectedFrom
+		}
 	}
-	return expectedFrom
+	if afterDeparture := nextDeparture.Add(firstSightingLag); !nextDeparture.IsZero() && afterDeparture.Before(at) {
+		return afterDeparture
+	}
+	return at
+}
+
+// nextEmptyStreak recomeça o backoff quando uma partida programada passou
+// desde a última consulta, para o sentido vazio ser vigiado de perto de novo.
+func nextEmptyStreak(emptyStreak, vehicleCount int, departurePassed bool) int {
+	switch {
+	case vehicleCount > 0:
+		return 0
+	case departurePassed:
+		return 1
+	default:
+		return emptyStreak + 1
+	}
 }

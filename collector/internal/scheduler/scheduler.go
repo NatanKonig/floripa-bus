@@ -361,20 +361,19 @@ func (collector *Collector) handleResult(result pollResult) {
 		slog.Warn("falha ao consultar sentido", "trip_id", state.direction.TripID, "error", result.err)
 	}
 
-	if vehicleCount > 0 {
-		if state.emptyStreak == 0 && !state.lastPolledAt.IsZero() {
-			collector.stats.recordActiveInterval(result.poll.PolledAt.Sub(state.lastPolledAt))
-		}
-		state.emptyStreak = 0
-	} else {
-		state.emptyStreak++
+	if vehicleCount > 0 && state.emptyStreak == 0 && !state.lastPolledAt.IsZero() {
+		collector.stats.recordActiveInterval(result.poll.PolledAt.Sub(state.lastPolledAt))
 	}
+	departurePassed := !state.nextDeparture.IsZero() && !now.Before(state.nextDeparture)
+	state.emptyStreak = nextEmptyStreak(state.emptyStreak, vehicleCount, departurePassed)
 	state.lastPolledAt = result.poll.PolledAt
 	var expectedFrom time.Time
+	state.nextDeparture = time.Time{}
 	if vehicleCount == 0 {
 		expectedFrom = collector.schedule.ExpectedFrom(state.direction, now)
+		state.nextDeparture = collector.schedule.NextDeparture(state.direction, now)
 	}
-	state.nextPollAt = nextPollAt(now, vehicleCount, state.emptyStreak, expectedFrom, collector.settings)
+	state.nextPollAt = nextPollAt(now, vehicleCount, state.emptyStreak, expectedFrom, state.nextDeparture, collector.settings)
 	heap.Push(&collector.queue, state)
 
 	collector.observations <- observation{poll: result.poll, positions: result.positions}

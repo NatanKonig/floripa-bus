@@ -244,22 +244,48 @@ func TestNextPollAt(t *testing.T) {
 	settings := config.Config{ActiveInterval: 20 * time.Second, IdleMin: time.Minute, IdleMax: 5 * time.Minute}
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	testCases := []struct {
-		name         string
-		vehicleCount int
-		expectedFrom time.Time
-		want         time.Time
+		name          string
+		vehicleCount  int
+		emptyStreak   int
+		expectedFrom  time.Time
+		nextDeparture time.Time
+		want          time.Time
 	}{
-		{"com ônibus ignora a tabela", 2, time.Time{}, now.Add(20 * time.Second)},
-		{"vazio dentro da janela", 0, now, now.Add(time.Minute)},
-		{"vazio com janela em 10 min", 0, now.Add(10 * time.Minute), now.Add(10 * time.Minute)},
-		{"vazio com janela daqui a horas", 0, now.Add(3 * time.Hour), now.Add(safetyInterval)},
-		{"vazio sem janela", 0, time.Time{}, now.Add(safetyInterval)},
+		{"com ônibus ignora a tabela", 2, 0, time.Time{}, now.Add(time.Minute), now.Add(20 * time.Second)},
+		{"vazio dentro da janela", 0, 1, now, time.Time{}, now.Add(time.Minute)},
+		{"vazio com janela em 10 min", 0, 1, now.Add(10 * time.Minute), time.Time{}, now.Add(10 * time.Minute)},
+		{"vazio com janela daqui a horas", 0, 1, now.Add(3 * time.Hour), time.Time{}, now.Add(safetyInterval)},
+		{"vazio sem janela", 0, 1, time.Time{}, time.Time{}, now.Add(safetyInterval)},
+		{"partida antes do fim do backoff", 0, 4, now, now.Add(2 * time.Minute), now.Add(3 * time.Minute)},
+		{"partida depois do backoff", 0, 4, now, now.Add(10 * time.Minute), now.Add(5 * time.Minute)},
+		{"fora da janela, a janela vem antes da partida", 0, 1, now.Add(10 * time.Minute), now.Add(25 * time.Minute), now.Add(10 * time.Minute)},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			got := nextPollAt(now, testCase.vehicleCount, 1, testCase.expectedFrom, settings)
+			got := nextPollAt(now, testCase.vehicleCount, testCase.emptyStreak, testCase.expectedFrom, testCase.nextDeparture, settings)
 			if !got.Equal(testCase.want) {
-				t.Errorf("nextPollAt(%v) = +%v, esperado +%v", testCase.expectedFrom, got.Sub(now), testCase.want.Sub(now))
+				t.Errorf("nextPollAt(%v, %v) = +%v, esperado +%v", testCase.expectedFrom, testCase.nextDeparture, got.Sub(now), testCase.want.Sub(now))
+			}
+		})
+	}
+}
+
+func TestNextEmptyStreak(t *testing.T) {
+	testCases := []struct {
+		name            string
+		emptyStreak     int
+		vehicleCount    int
+		departurePassed bool
+		want            int
+	}{
+		{"com ônibus zera", 3, 2, true, 0},
+		{"vazio depois de uma partida recomeça", 4, 0, true, 1},
+		{"vazio sem partida soma", 4, 0, false, 5},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := nextEmptyStreak(testCase.emptyStreak, testCase.vehicleCount, testCase.departurePassed); got != testCase.want {
+				t.Errorf("nextEmptyStreak = %v, esperado %v", got, testCase.want)
 			}
 		})
 	}
