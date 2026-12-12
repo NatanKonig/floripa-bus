@@ -52,7 +52,7 @@ Três princípios que guiam tudo:
 | 2    | Paradas e trajetos (`trip-details` da API)            | Go                 | **feito (local)**  |
 | 2    | Alertas do operador (`alerts`, a cada 5 min)          | Go                 | **feito (local)**  |
 | 3    | Análises: viagens, fantasmas, pontualidade, bunching  | SQL + Go           | depois             |
-| 4    | API pública + front three.js                          | a decidir (ver D7) | depois             |
+| 4    | API pública + front three.js                          | Go (D16)           | depois             |
 
 `collector.py` foi o **protótipo** que validou a API; o coletor Go o substituiu.
 
@@ -447,6 +447,65 @@ contra ~7% nas consultadas em dia. Nessas últimas, o ônibus aparece no feed
 consultado 1 min depois de cada partida programada e o backoff recomeça do
 `IDLE_MIN`: partida +1, +2, +4, +8 min. Custo estimado: ~200 partidas por hora
 em sentidos vazios no pico, +2 consultas cada, ~0,1 req/s (3% do teto).
+
+**D15. O site vira Astro (revê a D13): mapa ao vivo na home + páginas estáticas.**
+A D13 servia para uma tela só; o site vai ter também uma página por linha e
+por ponto, que precisam ser HTML pronto (rápido, achado por busca, com imagem
+de compartilhamento). Astro gera o site; mapa e gráficos continuam em
+TypeScript puro, como scripts da página, reaproveitando `trips.ts`. A home é o
+mapa ao vivo (D16); o acervo fica em `/explorar`, que reproduz qualquer dia
+gravado, com dia, hora e linha no endereço (`/explorar?dia=…&hora=…`).
+`make web-data` exporta agregados, nunca o dado bruto: um arquivo por dia
+completo (`days/AAAA-MM-DD.json`, ~7 MB, só os que faltam), um índice com o
+tamanho do acervo (`manifest.json`) e a velocidade por célula (ainda fora da
+tela). Astro 7 exige Node 22 (fixado em `web/.nvmrc`).
+Identidade visual: a dos ônibus do sistema, azul e branco. Mapa claro
+(OpenFreeMap positron), ônibus em azul forte (`#1446a0`) com borda branca e a
+faixa azul-clara (`#38a8e0`) como destaque; não usamos as cores por grupo de
+linha da API. O texto descreve os dados, sem julgamento.
+Velocidade por célula: entre duas leituras seguidas do mesmo ônibus,
+distância ao longo do trajeto dividida pelo tempo (velocidade comercial, com
+paradas), atribuída a uma célula de ~250 m e hora; os 3% iniciais e finais do
+trajeto ficam de fora (terminal) e a célula precisa de 15 medidas na hora.
+
+**D16. API ao vivo em Go, `net/http` da stdlib (resolve a D7).** O mapa ao
+vivo precisa da última posição de cada ônibus, e só o nosso banco tem isso de
+forma derivada (o navegador nunca chama a Mobilibus). Fica em
+`collector/cmd/api`, no mesmo módulo, para reusar `internal/postgres` e
+`internal/config` (pacote `internal` não é importável de outro módulo); a
+pasta `api/` da D6 só se ela crescer. Só leitura, sem chave, local até o
+deploy. `GET /api/live`: última posição de cada veículo visto nos últimos
+3 min, com a fração do trajeto (mesma conta do export) e a próxima parada.
+`GET /api/network`: linhas, sentidos (trajeto simplificado) e paradas em
+ordem. O catálogo e a tabela horária são lidos uma vez no boot: depois que o
+coletor recarrega o catálogo, a API precisa ser reiniciada. O cliente consulta a cada 10 s e anima o ônibus
+pelo trajeto entre a fração mostrada e a nova; o custo é até 10 s de atraso
+visual. Não consulta a Mobilibus, então roda ao lado do coletor.
+
+**D17. Mapa ao vivo reproduz com ~1,5 min de atraso; linha tem histórico.**
+O GPS chega a cada 20 a 60 s; animar só até a última leitura deixava o
+ônibus parado a maior parte do tempo. `/api/live` passa a mandar as leituras
+dos últimos 5 min de cada ônibus (segundos, fração do trajeto), e o mapa
+mostra o instante de 90 s atrás, interpolando entre duas leituras reais: todo
+ônibus anda sem parar e nunca recua (as mesmas regras de limpeza do
+explorador). O atraso fica escrito na tela. `GET /api/routes/{id}/history`
+resume as últimas 3 semanas da linha por hora, sem dado bruto, e o site
+compara hoje só com dias do mesmo tipo (útil, sábado ou domingo), que têm a
+mesma tabela: ônibus diferentes; viagens vistas (sentido × partida, datadas
+pelo instante da partida, para a viagem que cruza a meia-noite não virar
+duas) contra as
+programadas pelo calendário vigente (a mesma regra do coletor, §5.1;
+partidas depois de 24h contam no dia seguinte). Uma viagem só conta como
+vista se o ônibus percorreu ao menos 30% do trajeto, pela fração e pelo
+`percTravelled`: ônibus parado no terminal às vezes aparece ligado por
+instantes a outra partida, e em linha circular a fração pula de 0 a 1 no
+terminal. Intervalo entre ônibus
+(mediana do tempo entre passagens consecutivas pelo meio do trajeto, no mesmo
+sentido); e tempo de viagem (da última leitura até 5% do trajeto à primeira
+depois de 95%, pela hora de saída). Mapa: prédios 3D desde o zoom de bairro,
+relevo da ilha e céu e luz que acompanham a hora do dia. Ícone do ônibus: um
+selo com a silhueta na pintura do sistema (padrão) ou com o número da linha,
+à escolha de quem vê.
 
 ## Perguntas em aberto (medir, não chutar)
 
