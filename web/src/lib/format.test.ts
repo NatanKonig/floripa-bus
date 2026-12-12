@@ -6,5 +6,5 @@ describe("formatClock", () => {
 });
 
 describe("formatNumericDay", () => {
-  it("dia.mês.ano", () => expect(formatNumericDay("2026-12-11")).toBe("11.12.2026"));
+  it("dia/mês/ano", () => expect(formatNumericDay("2026-12-11")).toBe("11/12/2026"));
 });

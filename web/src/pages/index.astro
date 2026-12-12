@@ -15,9 +15,10 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
   <header class="bar">
     <a href="/" class="brand">floripa-bus</a>
     <p id="status" class="status" role="status"><span class="dot"></span><span id="status-text">conectando…</span></p>
+    <button id="status-info" type="button" class="status-info" title="O mapa mostra cada ônibus onde ele estava há 1,5 min" aria-label="por que o mapa mostra posições de 1,5 min atrás">i</button>
     <label class="search">
-      <span class="visually-hidden">ver uma linha</span>
-      <input id="route" type="search" list="lines" placeholder="buscar linha" autocomplete="off" />
+      <span class="visually-hidden">buscar uma linha pelo número</span>
+      <input id="route" type="search" list="lines" placeholder="linha" autocomplete="off" />
       <datalist id="lines"></datalist>
     </label>
     <div class="icons" role="group" aria-label="ícone do ônibus">
@@ -36,6 +37,8 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
     </nav>
   </header>
 
+  <p id="notice" class="notice" role="status" hidden></p>
+
   <aside id="card" class="card" hidden>
     <div class="card-head">
       <span id="card-line" class="line"></span>
@@ -51,9 +54,9 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
     </div>
     <dl class="facts">
       <div><dt>veículo</dt><dd id="card-vehicle"></dd></div>
-      <div><dt>partida</dt><dd id="card-start"></dd></div>
+      <div><dt>partida prevista</dt><dd id="card-start"></dd></div>
       <div><dt>trajeto</dt><dd id="card-progress"></dd></div>
-      <div><dt>GPS</dt><dd id="card-age"></dd></div>
+      <div><dt>último GPS</dt><dd id="card-age"></dd></div>
     </dl>
     <div class="actions">
       <button id="follow" type="button" class="action" aria-pressed="false">seguir ônibus</button>
@@ -74,21 +77,29 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
     <div class="line-body">
       <p id="line-now" class="label now"></p>
       <ul id="line-buses" class="line-buses"></ul>
+      <button id="line-more" type="button" class="more" hidden></button>
       <div id="line-charts"></div>
     </div>
   </aside>
 
   <section class="archive">
+    <p class="intro">Registro independente do GPS dos ônibus de Florianópolis.</p>
     <p class="label">acervo desde {since}</p>
     <p class="archive-number">{formatInteger(manifest.positions)}</p>
     <p class="archive-caption">
-      posições de GPS em {manifest.days.length} dias completos, de {formatInteger(manifest.vehicles)} ônibus.
+      posições de GPS em {manifest.days.length} dias completos, de {formatInteger(manifest.vehicles)} ônibus.{" "}
       <a href="/explorar">Rever qualquer dia →</a>
     </p>
   </section>
 
   <dialog id="metodo" class="method">
+    <form method="dialog" class="method-close"><button type="submit" aria-label="fechar">×</button></form>
     <h2>Método</h2>
+    <p>
+      Este site guarda, 24 horas por dia, a posição de GPS que os próprios ônibus de Florianópolis
+      publicam, e mostra o que esse registro permite ver: onde cada ônibus está, e como cada linha
+      rodou hora a hora. Os detalhes:
+    </p>
     <ol>
       <li>
         Um coletor próprio, escrito em Go, consulta a posição pública dos ônibus de cada sentido de
@@ -96,15 +107,19 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
         em Postgres com TimescaleDB e PostGIS. Cada consulta é registrada, inclusive as vazias.
       </li>
       <li>
-        O mapa reproduz o caminho de cada ônibus com 1,5 minuto de atraso: assim há quase sempre uma
-        leitura de GPS antes e outra depois, e o ônibus anda pelo desenho do trajeto entre duas posições
-        reais, sem estimativa. Leituras que recuam ou saltam mais rápido que 90 km/h são descartadas.
+        O mapa mostra cada ônibus onde ele estava há 1,5 minuto: assim há quase sempre uma leitura de
+        GPS antes e outra depois, e o ônibus anda pelo desenho do trajeto entre duas posições reais, sem
+        prever posições futuras. O cartão do ônibus (próxima parada, último GPS) traz o dado mais recente.
+        Leituras que recuam ou saltam mais rápido que 90 km/h são descartadas.
       </li>
       <li>
-        Histórico da linha, nos últimos 8 dias: ônibus diferentes vistos em cada hora; partidas da tabela
-        horária vigente em que algum ônibus percorreu ao menos 30% do trajeto; intervalo entre ônibus
+        Histórico da linha, nas últimas 3 semanas, comparando hoje só com dias do mesmo tipo (dia útil,
+        sábado ou domingo) e sem a hora em curso: ônibus diferentes vistos em cada hora; partidas da
+        tabela horária vigente com GPS registrado em ao menos 30% do trajeto (uma viagem sem GPS
+        registrado não quer dizer que não rodou: o aparelho pode estar desligado); intervalo entre ônibus
         (mediana do tempo entre passagens consecutivas pelo meio do trajeto, no mesmo sentido); e tempo
-        de viagem (de quando sai dos 5% iniciais a quando chega aos 95% finais do trajeto).
+        de viagem (de quando sai dos 5% iniciais, passando pelo meio, a quando chega aos 95% finais).
+        Ao passar o mouse, cada hora mostra o valor de hoje e a mediana dos dias anteriores.
       </li>
       <li>
         A próxima parada é a informada pelo próprio sistema junto com a posição. Paradas e trajetos
@@ -181,6 +196,60 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .status-info {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    margin-left: -10px;
+    border: 1px solid var(--rule);
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--soft);
+    font: italic 600 13px var(--serif);
+    cursor: pointer;
+  }
+  .notice {
+    position: fixed;
+    top: 84px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+    margin: 0;
+    padding: 10px 16px;
+    background: var(--text);
+    color: #fff;
+    font: 13px var(--mono);
+    box-shadow: var(--shadow);
+    z-index: 5;
+  }
+  .notice[hidden] {
+    display: none;
+  }
+  .intro {
+    margin: 0 0 10px;
+    font-size: 15px;
+    line-height: 1.35;
+    color: var(--text);
+  }
+  .more {
+    width: 100%;
+    min-height: 44px;
+    margin: -10px 0 18px;
+    font: 12px var(--mono);
+    color: var(--blue);
+    background: none;
+    border: 1px dashed var(--rule);
+    cursor: pointer;
+  }
+  .more[hidden] {
+    display: none;
+  }
+  .card:not([hidden]) ~ .archive {
+    display: none;
+  }
+  :global(.maplibregl-ctrl-bottom-right) {
+    z-index: 3;
+  }
   .dot {
     display: inline-block;
     width: 8px;
@@ -217,9 +286,12 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
     gap: 14px;
   }
   nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
     color: var(--soft);
     text-decoration: none;
-    padding: 8px 2px;
+    padding: 0 2px;
   }
   nav a:hover {
     color: var(--blue);
@@ -299,6 +371,7 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
     margin: 4px 0 0;
   }
   .close {
+    flex-shrink: 0;
     margin-left: auto;
     width: 44px;
     height: 44px;
@@ -413,7 +486,6 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
   }
   .line-buses {
     display: grid;
-    grid-template-columns: 1fr 1fr;
     gap: 6px;
     margin: 0 0 18px;
     padding: 0;
@@ -520,6 +592,23 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
     height: 8px;
     border: 1px solid var(--sky);
   }
+  #line-charts :global(rect.future) {
+    fill: var(--background);
+  }
+  #line-charts :global(line.now) {
+    stroke: var(--muted);
+    stroke-dasharray: 2 2;
+  }
+  #line-charts :global(.empty) {
+    margin: 4px 0 0;
+    color: var(--muted);
+  }
+  #line-charts :global(.chart-note) {
+    margin: -8px 0 18px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--soft);
+  }
   #line-charts :global(.none) {
     color: var(--muted);
   }
@@ -554,6 +643,7 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
   }
 
   .method {
+    max-height: calc(100dvh - 32px);
     max-width: 620px;
     padding: 24px 28px;
     border: 0;
@@ -565,6 +655,17 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
   }
   .method::backdrop {
     background: rgba(13, 27, 46, 0.35);
+  }
+  .method-close {
+    position: sticky;
+    top: 0;
+    float: right;
+  }
+  .method-close button {
+    width: 44px;
+    padding: 0;
+    font-size: 22px;
+    border: 0;
   }
   .method h2 {
     margin: 0 0 8px;
@@ -605,9 +706,13 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
       flex: 1;
       min-width: 90px;
     }
+    .status-info {
+      display: none;
+    }
     .search input {
       width: 100%;
       box-sizing: border-box;
+      font-size: 16px;
     }
     .card {
       top: auto;
@@ -616,6 +721,19 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
       bottom: 0;
       width: auto;
       max-height: 52vh;
+      overflow-y: auto;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    .card .stops {
+      flex: none;
+      overflow: visible;
+    }
+    .label,
+    dt,
+    .line-buses :global(small),
+    #line-charts :global(figcaption span),
+    #line-charts :global(.legend) {
+      font-size: 12px;
     }
     .line-panel {
       height: 52vh;
@@ -623,13 +741,10 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
     .icons {
       order: 10;
     }
-    .card:not([hidden]) ~ .archive {
-      display: none;
-    }
     .archive {
       left: 8px;
       right: 60px;
-      bottom: 24px;
+      bottom: calc(24px + env(safe-area-inset-bottom));
       padding: 10px 12px;
     }
     .archive-number {
@@ -637,6 +752,10 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
     }
     .archive-caption {
       font-size: 13px;
+    }
+    .intro {
+      font-size: 13px;
+      margin-bottom: 6px;
     }
   }
 </style>

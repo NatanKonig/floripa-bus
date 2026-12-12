@@ -11,10 +11,15 @@ const days = [...manifest.days].reverse();
 <Base title="Explorar · ônibus de Florianópolis" description="Todos os ônibus de Florianópolis em qualquer dia e horário registrado, pelo GPS de cada veículo.">
   <div id="map"></div>
   <p id="loading" role="status">carregando o dia…</p>
+  <p id="notice" class="notice" role="status" hidden></p>
 
   <form id="panel" class="panel" onsubmit="return false">
+    <p class="explain">
+      <strong>Acervo:</strong> reveja qualquer dia gravado. Cada ponto é um ônibus; o rastro azul-claro, os
+      últimos 3 minutos dele. <a href="/#metodo">método</a>
+    </p>
     <div class="row">
-      <a href="/" class="home" aria-label="voltar ao início">←</a>
+      <a href="/" class="home" aria-label="voltar ao mapa ao vivo">← ao vivo</a>
       <button id="play" type="button" aria-label="pausar">❚❚</button>
       <output id="clock">--:--</output>
       <output id="count"></output>
@@ -25,20 +30,21 @@ const days = [...manifest.days].reverse();
         </select>
       </label>
       <label>
-        <span>ritmo</span>
+        <span>velocidade</span>
         <select id="pace">
-          <option value="1">1 min/s</option>
-          <option value="5" selected>5 min/s</option>
-          <option value="15">15 min/s</option>
+          <option value="1">1 min por segundo</option>
+          <option value="5" selected>5 min por segundo</option>
+          <option value="15">15 min por segundo</option>
         </select>
       </label>
       <label>
         <span>linha</span>
-        <input id="route" type="search" inputmode="numeric" placeholder="todas" />
+        <input id="route" type="search" list="routes" placeholder="todas" autocomplete="off" />
+        <datalist id="routes"></datalist>
       </label>
     </div>
     <div class="timeline">
-      <svg viewBox="0 0 1440 28" preserveAspectRatio="none" aria-hidden="true"><path id="pulse"></path></svg>
+      <svg viewBox="0 0 1440 28" preserveAspectRatio="none" aria-hidden="true"><title>ônibus em circulação ao longo do dia</title><path id="pulse"></path></svg>
       <input id="time" type="range" min="0" max="86400" step="1" aria-label="horário" />
     </div>
   </form>
@@ -60,17 +66,60 @@ const days = [...manifest.days].reverse();
   }
   #loading {
     position: fixed;
-    inset: 0;
-    display: grid;
-    place-items: center;
+    top: 40%;
+    left: 50%;
+    transform: translateX(-50%);
     margin: 0;
+    padding: 12px 18px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
     font-family: var(--mono);
     font-size: 13px;
-    color: var(--muted);
+    color: var(--soft);
     pointer-events: none;
   }
-  #loading[hidden] {
+  #loading button {
+    margin-left: 8px;
+    min-height: 44px;
+    padding: 0 14px;
+    font: inherit;
+    color: var(--blue);
+    background: var(--surface);
+    border: 1px solid var(--blue);
+    cursor: pointer;
+  }
+  #loading[hidden],
+  .notice[hidden] {
     display: none;
+  }
+  #loading.error {
+    pointer-events: auto;
+  }
+  #loading,
+  .notice {
+    font-family: var(--mono);
+  }
+  .notice {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+    margin: 0;
+    padding: 10px 16px;
+    background: var(--text);
+    color: #fff;
+    font-size: 13px;
+    box-shadow: var(--shadow);
+  }
+  .explain {
+    margin: 0 0 8px;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--soft);
+  }
+  .explain a {
+    color: var(--blue);
   }
   .panel {
     position: fixed;
@@ -93,7 +142,8 @@ const days = [...manifest.days].reverse();
   }
   .home {
     text-decoration: none;
-    font-size: 18px;
+    font: 13px var(--mono);
+    white-space: nowrap;
     display: grid;
     place-items: center;
     min-width: 44px;
@@ -136,13 +186,13 @@ const days = [...manifest.days].reverse();
     border: 0;
     border-bottom: 1px solid var(--rule);
     padding: 8px 2px;
-    min-height: 36px;
+    min-height: 44px;
   }
   select option {
     background: var(--background);
   }
   input[type="search"] {
-    width: 70px;
+    width: 90px;
   }
   .timeline {
     position: relative;
@@ -181,6 +231,10 @@ const days = [...manifest.days].reverse();
     }
     #clock {
       font-size: 22px;
+    }
+    select,
+    input[type="search"] {
+      font-size: 16px;
     }
   }
 </style>

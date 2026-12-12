@@ -16,5 +16,5 @@ export function heartbeatPath(counts: number[], width: number, height: number): 
 
 export function formatNumericDay(isoDay: string): string {
   const [year, month, day] = isoDay.split("-");
-  return `${day}.${month}.${year}`;
+  return `${day}/${month}/${year}`;
 }

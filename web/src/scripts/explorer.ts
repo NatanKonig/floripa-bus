@@ -33,14 +33,17 @@ let data: DayData | null = null;
 let trips: Trip[] = [];
 let visibleTrips: Trip[] = [];
 let shapes: LngLat[][] = [];
-let seconds = parseClock(parameters.get("hora")) ?? 6 * 3600;
-let playing = true;
+const requestedClock = parseClock(parameters.get("hora"));
+let seconds = requestedClock ?? 6 * 3600;
+let playing = requestedClock === null;
 let lastFrame = performance.now();
 let lastDaylight = -1;
 
 function parseClock(value: string | null): number | null {
   const match = value?.match(/^(\d{1,2}):(\d{2})$/);
-  return match ? Number(match[1]) * 3600 + Number(match[2]) * 60 : null;
+  if (!match) return null;
+  const [hours, minutes] = [Number(match[1]), Number(match[2])];
+  return hours < 24 && minutes < 60 ? hours * 3600 + minutes * 60 : null;
 }
 
 function saveToAddress() {
@@ -57,7 +60,9 @@ const shortName = (routeId: number) => data?.routes[routeId]?.[0] ?? "?";
 function applyRouteFilter() {
   const wanted = route.value.trim().toUpperCase();
   visibleTrips = wanted ? trips.filter((trip) => shortName(trip.routeId).toUpperCase() === wanted) : trips;
+  routeMissing = Boolean(wanted) && !Object.values(data?.routes ?? {}).some(([name]) => name.toUpperCase() === wanted);
 }
+let routeMissing = false;
 
 function draw() {
   const heads: Head[] = [];
@@ -102,7 +107,7 @@ function draw() {
     lastDaylight = tenMinutes;
     setDaylight(map, (tenMinutes * 600) / 3600);
   }
-  count.textContent = `${formatInteger(heads.length)} ônibus em circulação`;
+  count.textContent = routeMissing ? `a linha ${route.value.trim()} não rodou neste dia` : `${formatInteger(heads.length)} ônibus em circulação`;
   time.value = String(Math.floor(seconds));
 }
 
@@ -126,14 +131,29 @@ function setPlaying(value: boolean) {
 
 async function loadDay(day: string) {
   loading.hidden = false;
+  loading.classList.remove("error");
   loading.textContent = "carregando o dia…";
+  data = null;
+  visibleTrips = [];
+  shapes = [];
+  overlay.setProps({ layers: [] });
   const response = await fetch(`/data/days/${day}.json`);
   if (!response.ok) throw new Error(`dia ${day}: ${response.status}`);
   const loaded: DayData = await response.json();
   if (day !== daySelect.value) return;
   data = loaded;
   trips = buildTrips(data);
-  shapes = Object.values(data!.shapes);
+  shapes = Object.values(data.shapes);
+  routeOptions.replaceChildren(
+    ...Object.values(data.routes)
+      .sort(([first], [second]) => first.localeCompare(second, "pt-BR", { numeric: true }))
+      .map(([name, longName]) => {
+        const option = document.createElement("option");
+        option.value = name;
+        option.label = longName;
+        return option;
+      }),
+  );
   pulse.setAttribute("d", heartbeatPath(busesByMinute(trips), 1440, 28));
   applyRouteFilter();
   draw();
@@ -141,14 +161,28 @@ async function loadDay(day: string) {
   saveToAddress();
 }
 
-function showError(error: Error) {
+function showError() {
   loading.hidden = false;
-  loading.textContent = `erro ao carregar: ${error.message}`;
+  loading.classList.add("error");
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "tentar de novo";
+  retry.onclick = () => loadDay(daySelect.value).catch(showError);
+  loading.replaceChildren("Não foi possível carregar este dia. ", retry);
 }
 
+const routeOptions = document.getElementById("routes")!;
 const requestedDay = parameters.get("dia");
-if (requestedDay && [...daySelect.options].some((option) => option.value === requestedDay)) daySelect.value = requestedDay;
+const dayExists = [...daySelect.options].some((option) => option.value === requestedDay);
+if (dayExists) daySelect.value = requestedDay!;
+const notice = document.getElementById("notice")!;
+if ((requestedDay && !dayExists) || (parameters.has("hora") && requestedClock === null)) {
+  notice.textContent = requestedDay && !dayExists ? `O dia ${requestedDay} não está no acervo: mostrando o mais recente.` : "Horário inválido no endereço: mostrando 06:00.";
+  notice.hidden = false;
+  setTimeout(() => (notice.hidden = true), 6000);
+}
 route.value = parameters.get("linha") ?? "";
+setPlaying(playing);
 
 play.onclick = () => setPlaying(!playing);
 daySelect.onchange = () => loadDay(daySelect.value).catch(showError);

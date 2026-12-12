@@ -55,11 +55,16 @@ const map = createBaseMap("map");
 const overlay = new MapboxOverlay({
   interleaved: false,
   onClick: (info: PickingInfo<Bus>) => {
+    if (dragged) return;
     if (info.object) selectBus(info.object.vehicle.vehicleId);
     else if (!info.layer) closePanels();
   },
   getCursor: ({ isHovering }) => (isHovering ? "pointer" : "grab"),
-  getTooltip: ({ object }: PickingInfo<Bus>) => (object ? `linha ${shortName(object.vehicle.routeId)}` : null),
+  getTooltip: ({ object }: PickingInfo<Bus>) => {
+    if (!object) return null;
+    const direction = directionOf(object.vehicle);
+    return `${shortName(object.vehicle.routeId)}${direction ? ` → ${direction.headsign}` : ""}`;
+  },
 });
 map.addControl(overlay);
 
@@ -79,6 +84,8 @@ let lineId: number | null = null;
 let following = false;
 let renderedStopsKey = "";
 let failed = false;
+let dragged = false;
+let showAllBuses = false;
 let iconStyle: IconStyle = localStorage.getItem("icon-style") === "number" ? "number" : "bus";
 
 const shortName = (routeId: number) => network?.routes[routeId]?.[0] ?? "?";
@@ -125,7 +132,42 @@ function placeBus(vehicle: LiveVehicle, seconds: number): { position: [number, n
   return { position: lifted([vehicle.lng, vehicle.lat]), heading: vehicle.heading };
 }
 
+async function loadNetwork(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/network");
+    if (!response.ok) throw new Error(String(response.status));
+    network = await response.json();
+  } catch {
+    return false;
+  }
+  element("lines").replaceChildren(
+    ...Object.values(network!.routes)
+      .sort(([first], [second]) => first.localeCompare(second, "pt-BR", { numeric: true }))
+      .map(([name, longName]) => {
+        const option = document.createElement("option");
+        option.value = name;
+        option.label = longName;
+        return option;
+      }),
+  );
+  return true;
+}
+
+function showNotice(text: string) {
+  const notice = element("notice");
+  notice.textContent = text;
+  notice.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => (notice.hidden = true), 6000);
+}
+let noticeTimer = 0;
+
 async function poll() {
+  if (!network && !(await loadNetwork())) {
+    failed = true;
+    updateStatus();
+    return;
+  }
   try {
     const response = await fetch("/api/live", { cache: "no-store" });
     if (!response.ok) throw new Error(String(response.status));
@@ -135,8 +177,8 @@ async function poll() {
     failed = true;
   }
   if (selectedId && !selected()) {
-    selectedId = null;
-    saveToAddress();
+    showNotice(`O ônibus ${selectedId} não está circulando agora.`);
+    selectBus(null);
   }
   updateStatus();
   updateCard();
@@ -150,8 +192,8 @@ function updateStatus() {
     return;
   }
   statusText.textContent = vehicles.length
-    ? `ao vivo, com 1,5 min de atraso · ${formatInteger(vehicles.length)} ônibus`
-    : "ao vivo · nenhum ônibus circulando agora";
+    ? `${formatInteger(vehicles.length)} ônibus circulando agora`
+    : "nenhum ônibus circulando agora";
 }
 
 function renderStops(stops: NetworkStop[], next: number | null) {
@@ -234,23 +276,27 @@ function lineDirections(routeId: number): NetworkDirection[] {
   return Object.values(network?.directions ?? {}).filter((direction) => direction.routeId === routeId);
 }
 
+const compactBusCount = 4;
+
 function updateLineNow() {
   if (lineId === null) return;
   const onLine = vehicles.filter((vehicle) => vehicle.routeId === lineId);
   element("line-now").textContent = onLine.length ? `${onLine.length} ônibus circulando agora` : "nenhum ônibus circulando agora";
+  const shown = showAllBuses ? onLine : onLine.slice(0, compactBusCount);
+  const more = element("line-more") as HTMLButtonElement;
+  more.hidden = onLine.length <= compactBusCount;
+  more.textContent = showAllBuses ? "mostrar menos" : `ver todos os ${onLine.length}`;
   element("line-buses").replaceChildren(
-    ...onLine.map((vehicle) => {
+    ...shown.map((vehicle) => {
       const button = document.createElement("button");
       button.type = "button";
       const direction = directionOf(vehicle);
       const next = direction?.stops.find((stop) => stop.sequence === vehicle.stopSequence)?.name ?? "";
-      const vehicleText = document.createElement("span");
-      vehicleText.textContent = vehicle.vehicleId;
       const headsign = document.createElement("span");
-      headsign.textContent = direction ? `→ ${direction.headsign}` : "";
-      const nextStop = document.createElement("small");
-      nextStop.textContent = next;
-      button.append(vehicleText, headsign, nextStop);
+      headsign.textContent = direction ? `→ ${direction.headsign}` : "sentido desconhecido";
+      const detail = document.createElement("small");
+      detail.textContent = next ? `próxima: ${next} · veículo ${vehicle.vehicleId}` : `veículo ${vehicle.vehicleId}`;
+      button.append(headsign, detail);
       button.onclick = () => selectBus(vehicle.vehicleId);
       const item = document.createElement("li");
       item.append(button);
@@ -263,12 +309,16 @@ async function openLine(routeId: number) {
   if (!network?.routes[routeId]) return;
   lineId = routeId;
   selectedId = null;
+  showAllBuses = false;
+  search.setCustomValidity("");
   card.hidden = true;
   linePanel.hidden = false;
   search.value = shortName(routeId);
   element("line-badge").textContent = shortName(routeId);
   element("line-name").textContent = network.routes[routeId][1];
-  element("line-directions").textContent = [...new Set(lineDirections(routeId).map((direction) => direction.headsign))].join(" ⇄ ");
+  const headsigns = [...new Set(lineDirections(routeId).map((direction) => direction.headsign))];
+  element("line-directions").textContent =
+    headsigns.length === 1 ? (headsigns[0] === network.routes[routeId][1] ? "sentido único" : `sentido único: ${headsigns[0]}`) : headsigns.join(" ⇄ ");
   element("line-charts").innerHTML = `<p class="loading">carregando o histórico…</p>`;
   updateLineNow();
   saveToAddress();
@@ -276,6 +326,7 @@ async function openLine(routeId: number) {
   const points = lineDirections(routeId).flatMap((direction) => direction.shape);
   if (points.length) {
     const { bottom, right } = panelPadding(true);
+    map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
     const lngs = points.map(([lng]) => lng);
     const lats = points.map(([, lat]) => lat);
     map.fitBounds(
@@ -416,7 +467,12 @@ function setIconStyle(style: IconStyle) {
 function openLineFromSearch() {
   const wanted = search.value.trim().split(" ")[0].toUpperCase();
   const routeId = Object.entries(network?.routes ?? {}).find(([, [name]]) => name.toUpperCase() === wanted)?.[0];
-  if (routeId) openLine(Number(routeId));
+  if (routeId) {
+    openLine(Number(routeId));
+    return;
+  }
+  search.setCustomValidity(wanted ? `Linha ${wanted} não encontrada. Digite o número, como 221 ou D-260.` : "");
+  search.reportValidity();
 }
 
 element("card-close").onclick = () => selectBus(null);
@@ -427,11 +483,21 @@ element("card-line-open").onclick = () => {
 };
 follow.onclick = () => setFollowing(!following);
 search.addEventListener("change", openLineFromSearch);
+search.addEventListener("input", () => search.setCustomValidity(""));
+element("line-more").onclick = () => {
+  showAllBuses = !showAllBuses;
+  updateLineNow();
+};
+element("status-info").onclick = () => (element("metodo") as HTMLDialogElement).showModal();
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-icon]")) {
   button.onclick = () => setIconStyle(button.dataset.icon as IconStyle);
 }
 setIconStyle(iconStyle);
-map.on("dragstart", () => setFollowing(false));
+map.on("dragstart", () => {
+  dragged = true;
+  setFollowing(false);
+});
+map.getCanvasContainer().addEventListener("pointerdown", () => (dragged = false), true);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !(element("metodo") as HTMLDialogElement).open) closePanels();
 });
@@ -447,25 +513,7 @@ setInterval(() => {
 map.once("load", async () => {
   setDaylight(map, localHour());
   setInterval(() => setDaylight(map, localHour()), 60_000);
-  try {
-    const response = await fetch("/api/network");
-    if (!response.ok) throw new Error(String(response.status));
-    network = await response.json();
-  } catch {
-    failed = true;
-    updateStatus();
-    return;
-  }
-  element("lines").replaceChildren(
-    ...Object.values(network!.routes)
-      .sort(([first], [second]) => first.localeCompare(second, "pt-BR", { numeric: true }))
-      .map(([name, longName]) => {
-        const option = document.createElement("option");
-        option.value = name;
-        option.label = longName;
-        return option;
-      }),
-  );
+  if (location.hash === "#metodo") (element("metodo") as HTMLDialogElement).showModal();
   await poll();
   const requestedLine = parameters.get("linha");
   if (selectedId) selectBus(selectedId);

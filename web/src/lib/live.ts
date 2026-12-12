@@ -40,6 +40,7 @@ export interface DayHistory {
   scheduled: number[];
   headwayMinutes: (number | null)[];
   tripMinutes: (number | null)[];
+  timetableSince?: string;
 }
 
 export const playbackDelaySeconds = 90;

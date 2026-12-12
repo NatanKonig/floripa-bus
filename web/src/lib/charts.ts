@@ -1,4 +1,4 @@
-import { formatInteger } from "./format";
+import { formatInteger, formatNumericDay } from "./format";
 import type { DayHistory } from "./live";
 
 export function hourlyPath(values: (number | null)[], width: number, height: number, top: number): string {
@@ -43,7 +43,17 @@ const chartHeight = 80;
 const formatValue = (value: number | null, unit = "") => (value === null ? "—" : `${formatInteger(value)}${unit}`);
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
-function chartFrame(title: string, note: string, top: number, body: string, hover: (hour: number) => string, legend: string) {
+function chartFrame(
+  title: string,
+  note: string,
+  top: number,
+  unit: string,
+  nowHour: number,
+  body: string,
+  hover: (hour: number) => string,
+  legend: string,
+) {
+  const nowX = (nowHour / 24) * chartWidth;
   const ticks = [0, 6, 12, 18]
     .map((hour) => `<text x="${(hour / 24) * chartWidth}" y="${chartHeight + 14}">${hour}h</text>`)
     .join("");
@@ -55,8 +65,11 @@ function chartFrame(title: string, note: string, top: number, body: string, hove
   return `<figure class="chart"><figcaption><strong>${title}</strong><span>${note}</span></figcaption>
     <svg viewBox="-2 -12 ${chartWidth + 4} ${chartHeight + 30}" role="img" aria-label="${title}">
       <line class="axis" x1="0" x2="${chartWidth}" y1="${chartHeight}" y2="${chartHeight}"/>
-      <line class="grid" x1="0" x2="${chartWidth}" y1="0" y2="0"/><text class="top" x="0" y="-3">${formatInteger(top)}</text>
-      ${body}${ticks}${targets}
+      <line class="grid" x1="0" x2="${chartWidth}" y1="0" y2="0"/><text class="top" x="0" y="-3">${formatInteger(top)}${unit}</text>
+      <rect class="future" x="${nowX}" y="0" width="${chartWidth - nowX}" height="${chartHeight}"/>
+      ${body}
+      <line class="now" x1="${nowX}" x2="${nowX}" y1="-4" y2="${chartHeight}"/><text class="now" x="${nowX + 3}" y="-3">agora</text>
+      ${ticks}${targets}
     </svg><p class="legend">${legend}</p></figure>`;
 }
 
@@ -85,12 +98,15 @@ export function lineChartsHtml(history: DayHistory[], nowHour: number): string {
     const otherDays = others.map(pick);
     const median = hourlyMedian(otherDays);
     const top = niceTop(Math.max(1, ...[...todayValues, ...otherDays.flat()].filter((value): value is number => typeof value === "number")));
+    if (top <= 1 && !todayValues.some((value) => typeof value === "number" && value > 0) && !otherDays.flat().some((value) => typeof value === "number")) {
+      return `<figure class="chart"><figcaption><strong>${title}</strong><span>${note}</span></figcaption><p class="empty">sem medida até agora</p></figure>`;
+    }
     const body =
       otherDays.map((values) => `<path class="others" d="${hourlyPath(values, chartWidth, chartHeight, top)}"/>`).join("") +
       `<path class="today" d="${hourlyPath(todayValues, chartWidth, chartHeight, top)}"/>`;
     const hover = (hour: number) =>
       `${hour}h · hoje ${formatValue(todayValues[hour], unit)}${others.length ? ` · mediana dos anteriores ${formatValue(median[hour], unit)}` : ""}`;
-    return chartFrame(title, note, top, body, hover, legend);
+    return chartFrame(title, note, top, unit, nowHour, body, hover, legend);
   };
 
   const scheduled = today.scheduled;
@@ -112,18 +128,26 @@ export function lineChartsHtml(history: DayHistory[], nowHour: number): string {
     })
     .join("");
 
+  const timetable = today.timetableSince ? `Programadas pela tabela em vigor desde ${formatNumericDay(today.timetableSince)}.` : "";
+  const noneSeen =
+    scheduledSoFar > 0 && seenSoFar === 0
+      ? " Nenhuma viagem desta linha teve GPS registrado hoje: a tabela pode ter sido substituída por outra linha."
+      : "";
   return (
     comparison("Ônibus em circulação", "ônibus diferentes vistos em cada hora", "", (day) => day.buses) +
     chartFrame(
       "Viagens de hoje",
       scheduledSoFar
-        ? `até as ${nowHour}h, ${formatInteger(seenSoFar)} vistas de ${formatInteger(scheduledSoFar)} programadas`
+        ? `até as ${nowHour}h, ${formatInteger(seenSoFar)} de ${formatInteger(scheduledSoFar)} viagens programadas tiveram GPS registrado`
         : `nenhuma viagem programada até as ${nowHour}h`,
       barTop,
+      "",
+      nowHour,
       bars,
-      (hour) => `${hour}h · programadas ${scheduled[hour]} · vistas ${formatValue(seen[hour])}`,
-      `<span class="key scheduled"></span>programadas <span class="key seen"></span>vistas no GPS`,
+      (hour) => `${hour}h · programadas ${scheduled[hour]} · com GPS registrado ${formatValue(seen[hour])}`,
+      `<span class="key scheduled"></span>programadas <span class="key seen"></span>com GPS registrado`,
     ) +
+    `<p class="chart-note">Viagem sem GPS registrado não quer dizer que não rodou: o aparelho pode estar desligado. ${timetable}${noneSeen}</p>` +
     comparison("Intervalo entre ônibus", "minutos entre passagens pelo meio do trajeto (mediana)", " min", (day) => day.headwayMinutes) +
     comparison("Tempo de viagem", "minutos de ponta a ponta, pela hora de saída (mediana)", " min", (day) => day.tripMinutes)
   );
