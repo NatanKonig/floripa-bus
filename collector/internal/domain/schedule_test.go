@@ -105,3 +105,37 @@ func departure(serviceID int64, departureClock, arrivalClock string) ScheduledDe
 	arrivalTime, _ := ParseClock(arrivalClock)
 	return ScheduledDeparture{RouteID: 1, DirectionID: 0, ServiceID: serviceID, Departure: departureTime, Arrival: arrivalTime}
 }
+
+func TestScheduleDeparturesByHour(t *testing.T) {
+	schedule, location := testSchedule(t)
+	lateNight := NewSchedule([]Timetable{{
+		Services:   []Service{service(300, "Dias Úteis - Convencional (23-11-2026)", [7]bool{false, true, true, true, true, true, false})},
+		Departures: []ScheduledDeparture{departure(300, "25:10", "26:00")},
+	}}, location)
+
+	testCases := []struct {
+		name     string
+		schedule Schedule
+		routeID  int64
+		day      string
+		want     map[int]int
+	}{
+		{"dia útil: só a versão vigente", schedule, 1, "2026-12-07 12:00:00", map[int]int{8: 1, 23: 1}},
+		{"sábado: só a tabela de sábado", schedule, 1, "2026-12-12 12:00:00", map[int]int{10: 1}},
+		{"linha sem tabela", schedule, 99, "2026-12-07 12:00:00", map[int]int{}},
+		{"25:10 de segunda conta à 1h de terça", lateNight, 1, "2026-12-08 12:00:00", map[int]int{1: 1}},
+		{"25:10 não conta na própria segunda", lateNight, 1, "2026-12-07 12:00:00", map[int]int{}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := testCase.schedule.DeparturesByHour(testCase.routeID, mustParseLocalTime(t, testCase.day, location))
+			var want [24]int
+			for hour, count := range testCase.want {
+				want[hour] = count
+			}
+			if got != want {
+				t.Errorf("DeparturesByHour(%s) = %v, esperado %v", testCase.day, got, want)
+			}
+		})
+	}
+}

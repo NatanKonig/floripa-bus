@@ -132,3 +132,26 @@ func newer(candidate, current Service) bool {
 	}
 	return current.ValidFrom == nil || candidate.ValidFrom.After(*current.ValidFrom)
 }
+
+// DeparturesByHour conta as partidas programadas da linha (todos os sentidos)
+// em cada hora do dia, pelo calendário vigente.
+func (schedule Schedule) DeparturesByHour(routeID int64, day time.Time) [24]int {
+	var counts [24]int
+	local := day.In(schedule.location)
+	for dayOffset := -1; dayOffset <= 0; dayOffset++ {
+		operatingDay := time.Date(local.Year(), local.Month(), local.Day()+dayOffset, 0, 0, 0, 0, schedule.location)
+		effective := schedule.effectiveServices(routeID, operatingDay)
+		for key, departures := range schedule.departures {
+			if key.routeID != routeID {
+				continue
+			}
+			for _, departure := range departures {
+				hour := int(departure.Departure/time.Hour) + 24*dayOffset
+				if effective[departure.ServiceID] && hour >= 0 && hour < 24 {
+					counts[hour]++
+				}
+			}
+		}
+	}
+	return counts
+}

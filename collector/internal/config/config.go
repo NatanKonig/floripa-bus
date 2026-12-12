@@ -22,6 +22,7 @@ type Config struct {
 	IdleMax           time.Duration
 	CatalogRefresh    time.Duration
 	HealthcheckURL    string
+	APIAddress        string
 	LogLevel          slog.Level
 }
 
@@ -39,6 +40,7 @@ func Load() (Config, error) {
 		IdleMax:           reader.duration("IDLE_MAX", 300*time.Second),
 		CatalogRefresh:    reader.duration("CATALOG_REFRESH", 24*time.Hour),
 		HealthcheckURL:    reader.string("HEALTHCHECK_URL", ""),
+		APIAddress:        reader.string("API_ADDRESS", ":8080"),
 		LogLevel:          reader.logLevel("LOG_LEVEL", slog.LevelInfo),
 	}
 

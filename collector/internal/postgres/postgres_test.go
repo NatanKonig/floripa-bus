@@ -77,6 +77,19 @@ func TestSaveTimetable(t *testing.T) {
 		}
 	}
 
+	read, err := NewLiveRepository(database).Timetable(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read.Services) != 1 || read.Services[0].Weekdays != timetable.Services[0].Weekdays ||
+		read.Services[0].ValidFrom == nil || !read.Services[0].ValidFrom.Equal(validFrom) {
+		t.Errorf("Timetable().Services = %+v, esperado o calendário gravado", read.Services)
+	}
+	if len(read.Departures) != 1 || read.Departures[0] != (domain.ScheduledDeparture{
+		RouteID: 1, ServiceID: 100, Departure: 25*time.Hour + 10*time.Minute, Arrival: 25*time.Hour + 50*time.Minute,
+	}) {
+		t.Errorf("Timetable().Departures = %+v, esperado a partida 25:10", read.Departures)
+	}
 	if got := queryInt(t, database, "SELECT count(*) FROM scheduled_departure"); got != 1 {
 		t.Errorf("partidas após salvar 2 vezes = %d, esperado 1", got)
 	}
@@ -212,4 +225,108 @@ func TestSaveAlerts(t *testing.T) {
 		  AND active_from = '2026-12-06 07:29:01+00' AND last_seen_at > first_seen_at`); got != 1 {
 		t.Errorf("alertas com conteúdo atualizado e last_seen_at renovado = %d, esperado 1", got)
 	}
+}
+
+func TestLiveRepository(t *testing.T) {
+	database := newTestDatabase(t)
+	catalog := NewCatalogRepository(database)
+	if err := catalog.SaveRoutes(t.Context(), []domain.Route{{ID: 1, ShortName: "138", LongName: "Rio Tavares"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.SaveTimetable(t.Context(), domain.Timetable{Directions: []domain.Direction{{TripID: 10, RouteID: 1, Headsign: "Centro"}}}); err != nil {
+		t.Fatal(err)
+	}
+	itinerary := domain.Itinerary{
+		TripID:       10,
+		EncodedShape: "_p~iF~ps|U_ulLnnqC_mqNvxq`@", // 3 pontos: (38.5, -120.2), (40.7, -120.95), (43.252, -126.453)
+		Stops: []domain.Stop{
+			{ID: 100, Name: "Terminal", Latitude: 38.5, Longitude: -120.2},
+			{ID: 200, Name: "Ponto", Latitude: 40.7, Longitude: -120.95},
+		},
+		Sequence: []domain.ItineraryStop{
+			{TripID: 10, Sequence: 2, StopID: 200},
+			{TripID: 10, Sequence: 1, StopID: 100},
+		},
+	}
+	if err := catalog.SaveItinerary(t.Context(), itinerary); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().Truncate(time.Second)
+	local := now.Add(-2 * time.Minute).In(mustLocation(t))
+	scheduledStart := time.Duration(local.Hour())*time.Hour + time.Duration(local.Minute())*time.Minute
+	position := func(at time.Time, latitude, longitude float64, stopSequence int) domain.VehiclePosition {
+		return domain.VehiclePosition{
+			VehicleID: "23357", PositionAt: at, FetchedAt: at, TripID: 10, RouteID: 1,
+			Latitude: latitude, Longitude: longitude, ScheduledStart: scheduledStart, StopSequence: stopSequence,
+			PercentTravelled: 100 * (stopSequence - 1),
+		}
+	}
+	positions := []domain.VehiclePosition{
+		position(now.Add(-48*time.Hour), 38.5, -120.2, 1), // mesma partida, dois dias antes
+		position(now.Add(-48*time.Hour+time.Minute), 43.252, -126.453, 2),
+		position(now.Add(-10*time.Minute), 38.5, -120.2, 1),
+		position(now.Add(-time.Minute), 38.5, -120.2, 1),
+		position(now, 43.252, -126.453, 2),
+	}
+	if _, err := NewObservationRepository(database).Save(t.Context(), nil, positions); err != nil {
+		t.Fatal(err)
+	}
+
+	repository := NewLiveRepository(database)
+	vehicles, err := repository.Live(t.Context(), now.Add(-5*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vehicles) != 1 {
+		t.Fatalf("Live() = %d ônibus, esperado 1", len(vehicles))
+	}
+	got := vehicles[0]
+	if !got.PositionAt.Equal(now) || got.StopSequence == nil || *got.StopSequence != 2 || got.ScheduledStart != int(scheduledStart.Seconds()) {
+		t.Errorf("Live()[0] = %+v, esperado a posição de agora, próxima parada 2 e a partida programada", got)
+	}
+	if len(got.Readings) != 2 || got.Readings[0][1] != 0 || got.Readings[1][1] != 1 ||
+		got.Readings[1][0] != float64(now.Unix()) {
+		t.Errorf("Live()[0].Readings = %v, esperado [[agora-1min 0] [agora 1]]", got.Readings)
+	}
+
+	history, err := repository.RouteHistory(t.Context(), 1, now.Add(-72*time.Hour), now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotMetrics := map[string]float64{}
+	for _, metric := range history {
+		gotMetrics[metric.Metric] += metric.Value
+	}
+	if gotMetrics["seen"] != 2 {
+		t.Errorf("RouteHistory() = %v, esperado 2 viagens vistas (uma em cada dia)", history)
+	}
+
+	network, err := repository.Network(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := [2]string{"138", "Rio Tavares"}; network.Routes["1"] != want {
+		t.Errorf("Network().Routes[1] = %v, esperado %v", network.Routes["1"], want)
+	}
+	direction := network.Directions["10"]
+	var gotNames []string
+	for _, stop := range direction.Stops {
+		gotNames = append(gotNames, stop.Name)
+	}
+	if direction.Headsign != "Centro" || len(gotNames) != 2 || gotNames[0] != "Terminal" || gotNames[1] != "Ponto" {
+		t.Errorf("Network().Directions[10] = %q com paradas %v, esperado Centro com [Terminal Ponto]", direction.Headsign, gotNames)
+	}
+	if len(direction.Shape) == 0 || direction.Shape[0] != '[' {
+		t.Errorf("Network().Directions[10].Shape = %s, esperado lista de coordenadas", direction.Shape)
+	}
+}
+
+func mustLocation(t *testing.T) *time.Location {
+	t.Helper()
+	location, err := time.LoadLocation(domain.TimeZone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return location
 }
