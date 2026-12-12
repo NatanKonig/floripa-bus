@@ -17,6 +17,8 @@ type DayHistory struct {
 	Scheduled [24]int      `json:"scheduled"`
 	Headway   [24]*float64 `json:"headwayMinutes"`
 	Trip      [24]*float64 `json:"tripMinutes"`
+	// Início da tabela horária usada nas programadas, AAAA-MM-DD.
+	TimetableSince string `json:"timetableSince,omitempty"`
 }
 
 func LastDays(now time.Time, count int) []time.Time {
@@ -27,11 +29,15 @@ func LastDays(now time.Time, count int) []time.Time {
 	return days
 }
 
-func BuildHistory(metrics []HourlyMetric, days []time.Time, scheduled func(time.Time) [24]int) []DayHistory {
+func BuildHistory(metrics []HourlyMetric, days []time.Time, scheduled func(time.Time) ([24]int, *time.Time)) []DayHistory {
 	history := make([]DayHistory, len(days))
 	byDay := map[string]*DayHistory{}
 	for index, day := range days {
-		history[index] = DayHistory{Day: day.Format(time.DateOnly), Scheduled: scheduled(day)}
+		counts, since := scheduled(day)
+		history[index] = DayHistory{Day: day.Format(time.DateOnly), Scheduled: counts}
+		if since != nil {
+			history[index].TimetableSince = since.Format(time.DateOnly)
+		}
 		byDay[history[index].Day] = &history[index]
 	}
 	for _, metric := range metrics {

@@ -231,9 +231,9 @@ func (repository *LiveRepository) RouteHistory(ctx context.Context, routeID int6
 			WHERE v.route_id = @route AND v.position_at >= @from AND v.position_at < @to AND rd.shape IS NOT NULL
 		), runs AS (
 			SELECT vehicle_id, direction_id, scheduled_start, departure_at,
-				min(local_at) FILTER (WHERE fraction >= 0.5) AS middle_at,
-				max(local_at) FILTER (WHERE fraction <= 0.05) AS left_at,
-				min(local_at) FILTER (WHERE fraction >= 0.95) AS arrived_at,
+				min(local_at) FILTER (WHERE percent_travelled >= 50) AS middle_at,
+				max(local_at) FILTER (WHERE percent_travelled <= 5) AS left_at,
+				min(local_at) FILTER (WHERE percent_travelled >= 95) AS arrived_at,
 				least(max(fraction) - min(fraction), (max(percent_travelled) - min(percent_travelled)) / 100.0) AS progress
 			FROM readings
 			GROUP BY departure_at, vehicle_id, trip_id, direction_id, scheduled_start
@@ -255,7 +255,7 @@ func (repository *LiveRepository) RouteHistory(ctx context.Context, routeID int6
 		UNION ALL
 		SELECT to_char(left_at, 'YYYY-MM-DD'), extract(hour FROM left_at)::int, 'trip',
 			percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM arrived_at - left_at) / 60)
-		FROM runs WHERE arrived_at > left_at AND arrived_at - left_at < interval '4 hours' GROUP BY 1, 2`,
+		FROM runs WHERE left_at < middle_at AND middle_at < arrived_at AND arrived_at - left_at < interval '4 hours' GROUP BY 1, 2`,
 		map[string]any{"route": routeID, "from": from, "to": to, "zone": domain.TimeZone}).
 		Scan(&metrics).Error
 	if err != nil {

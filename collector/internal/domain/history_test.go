@@ -44,10 +44,11 @@ func TestBuildHistory(t *testing.T) {
 		{Day: "2026-12-11", Hour: 9, Metric: "trip", Value: 48},
 		{Day: "2026-12-01", Hour: 9, Metric: "buses", Value: 99},
 	}
-	scheduled := func(day time.Time) [24]int {
+	since := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	scheduled := func(day time.Time) ([24]int, *time.Time) {
 		var counts [24]int
 		counts[day.Day()%24] = 1
-		return counts
+		return counts, &since
 	}
 
 	got := BuildHistory(metrics, days, scheduled)
@@ -60,6 +61,9 @@ func TestBuildHistory(t *testing.T) {
 	}
 	if got[0].Headway[9] == nil || *got[0].Headway[9] != 12.5 || got[0].Trip[9] == nil || *got[0].Trip[9] != 48 {
 		t.Errorf("11/12 às 9h = intervalo %v, viagem %v; esperado 12,5 e 48", got[0].Headway[9], got[0].Trip[9])
+	}
+	if got[1].TimetableSince != "2026-01-10" {
+		t.Errorf("TimetableSince = %q, esperado 2026-01-10", got[1].TimetableSince)
 	}
 	if got[0].Headway[8] != nil {
 		t.Errorf("hora sem medida = %v, esperado nula", *got[0].Headway[8])

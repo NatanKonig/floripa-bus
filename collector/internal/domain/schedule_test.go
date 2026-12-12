@@ -139,3 +139,26 @@ func TestScheduleDeparturesByHour(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleTimetableSince(t *testing.T) {
+	schedule, location := testSchedule(t)
+	testCases := []struct {
+		name string
+		day  string
+		want string
+	}{
+		{"dia útil usa a versão vigente, não a futura", "2026-12-07 12:00:00", "2026-11-23"},
+		{"domingo sem tabela", "2026-12-13 12:00:00", ""},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := ""
+			if since := schedule.TimetableSince(1, mustParseLocalTime(t, testCase.day, location)); since != nil {
+				got = since.Format(time.DateOnly)
+			}
+			if got != testCase.want {
+				t.Errorf("TimetableSince(%s) = %q, esperado %q", testCase.day, got, testCase.want)
+			}
+		})
+	}
+}

@@ -502,7 +502,13 @@ instantes a outra partida, e em linha circular a fração pula de 0 a 1 no
 terminal. Intervalo entre ônibus
 (mediana do tempo entre passagens consecutivas pelo meio do trajeto, no mesmo
 sentido); e tempo de viagem (da última leitura até 5% do trajeto à primeira
-depois de 95%, pela hora de saída). Mapa: prédios 3D desde o zoom de bairro,
+depois de 95%, passando pelo meio, pela hora de saída). Meio, saída e chegada
+usam o `percTravelled` da API, não a fração no desenho: onde o trajeto passa
+perto do próprio fim, a fração salta (0,95 com 7% feitos) e a viagem medida
+virava 3 min. A tabela usada nas programadas vem com a data de início; se a
+linha não teve nenhuma viagem com GPS no dia, o site avisa que a tabela pode
+ter sido substituída por outra linha (caso da 468, cujo sábado de jan/2026
+passou à V-468 em 28/11/2026 sem sair da API). Mapa: prédios 3D desde o zoom de bairro,
 relevo da ilha e céu e luz que acompanham a hora do dia. Ícone do ônibus: um
 selo com a silhueta na pintura do sistema (padrão) ou com o número da linha,
 à escolha de quem vê.

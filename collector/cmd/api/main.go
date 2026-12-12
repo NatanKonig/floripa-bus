@@ -98,8 +98,8 @@ func run() error {
 		}
 		writer.Header().Set("Content-Type", "application/json")
 		writer.Header().Set("Cache-Control", "max-age=60")
-		_ = json.NewEncoder(writer).Encode(domain.BuildHistory(metrics, days, func(day time.Time) [24]int {
-			return schedule.DeparturesByHour(routeID, day)
+		_ = json.NewEncoder(writer).Encode(domain.BuildHistory(metrics, days, func(day time.Time) ([24]int, *time.Time) {
+			return schedule.DeparturesByHour(routeID, day), schedule.TimetableSince(routeID, day)
 		}))
 	})
 

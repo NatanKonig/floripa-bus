@@ -133,6 +133,22 @@ func newer(candidate, current Service) bool {
 	return current.ValidFrom == nil || candidate.ValidFrom.After(*current.ValidFrom)
 }
 
+// TimetableSince devolve a data de início da tabela mais antiga entre as que
+// valem para a linha no dia: uma tabela antiga pode ter sido substituída por
+// outra linha sem sair da API.
+func (schedule Schedule) TimetableSince(routeID int64, day time.Time) *time.Time {
+	local := day.In(schedule.location)
+	operatingDay := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, schedule.location)
+	var oldest *time.Time
+	for serviceID := range schedule.effectiveServices(routeID, operatingDay) {
+		validFrom := schedule.services[serviceID].ValidFrom
+		if validFrom != nil && (oldest == nil || validFrom.Before(*oldest)) {
+			oldest = validFrom
+		}
+	}
+	return oldest
+}
+
 // DeparturesByHour conta as partidas programadas da linha (todos os sentidos)
 // em cada hora do dia, pelo calendário vigente.
 func (schedule Schedule) DeparturesByHour(routeID int64, day time.Time) [24]int {
