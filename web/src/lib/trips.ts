@@ -1,13 +1,19 @@
 export type LngLat = [number, number];
 
-// Leitura: [segundos desde 00:00 do dia, fração percorrida do trajeto].
-export type Reading = [number, number];
+export type Reading = [seconds: number, fraction: number];
 
 export interface DayData {
   day: string;
   routes: Record<string, [shortName: string, longName: string, color: string]>;
   shapes: Record<string, LngLat[]>;
   runs: [tripId: number, routeId: number, vehicleId: string, readings: Reading[]][];
+}
+
+export interface Manifest {
+  positions: number;
+  vehicles: number;
+  since: string;
+  days: [day: string, positions: number, vehicles: number][];
 }
 
 export interface Trip {
@@ -19,7 +25,7 @@ export interface Trip {
 
 const maxGapSeconds = 300;
 const maxSpeedMetersPerSecond = 25;
-const metersPerDegree = 105_000;
+export const metersPerDegree = 105_000;
 
 // Divide as leituras em trechos contínuos. A fração nunca recua (o GPS oscila
 // em volta do trajeto); acima de 90 km/h é erro de projeção, comum em trajeto
@@ -54,7 +60,7 @@ export function cumulativeLengths(shape: LngLat[]): number[] {
   return lengths;
 }
 
-function pointAtDistance(shape: LngLat[], lengths: number[], distance: number): LngLat {
+export function pointAtDistance(shape: LngLat[], lengths: number[], distance: number): LngLat {
   let low = 0;
   let high = lengths.length - 1;
   while (high - low > 1) {

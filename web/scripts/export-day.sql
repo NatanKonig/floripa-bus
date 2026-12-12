@@ -1,4 +1,4 @@
--- Gera o JSON de um dia para o timelapse: make web-data DAY=2026-12-07
+-- Gera o JSON de um dia para o explorador (make web-data).
 -- Cada leitura vira (segundos desde 00:00 do dia, fração percorrida do trajeto).
 with bounds as (
   select (:'day'::date)::timestamp at time zone 'America/Sao_Paulo' as day_start

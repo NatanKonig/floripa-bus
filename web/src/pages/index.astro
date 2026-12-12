@@ -1,0 +1,642 @@
+---
+import { readFile } from "node:fs/promises";
+import Base from "../layouts/Base.astro";
+import type { Manifest } from "../lib/trips";
+import { formatInteger, formatNumericDay } from "../lib/format";
+
+const manifest: Manifest = JSON.parse(await readFile("public/data/manifest.json", "utf8"));
+const since = formatNumericDay(manifest.since.slice(0, 10));
+const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatInteger(manifest.positions)} posições de GPS registradas desde ${since}.`;
+---
+
+<Base title="Ônibus de Florianópolis ao vivo" description={description}>
+  <div id="map"></div>
+
+  <header class="bar">
+    <a href="/" class="brand">floripa-bus</a>
+    <p id="status" class="status" role="status"><span class="dot"></span><span id="status-text">conectando…</span></p>
+    <label class="search">
+      <span class="visually-hidden">ver uma linha</span>
+      <input id="route" type="search" list="lines" placeholder="buscar linha" autocomplete="off" />
+      <datalist id="lines"></datalist>
+    </label>
+    <div class="icons" role="group" aria-label="ícone do ônibus">
+      <button type="button" data-icon="bus" aria-pressed="true" title="ícone: ônibus">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17" fill="#fff" stroke="#1446a0" stroke-width="3"/><rect x="11" y="16" width="26" height="15" rx="3" fill="#fff" stroke="#1446a0" stroke-width="2"/><rect x="11" y="25" width="26" height="6" fill="#1446a0"/></svg>
+        <span class="visually-hidden">ônibus</span>
+      </button>
+      <button type="button" data-icon="number" aria-pressed="false" title="ícone: número da linha">
+        <span class="number-icon">221</span>
+        <span class="visually-hidden">número da linha</span>
+      </button>
+    </div>
+    <nav>
+      <a href="/explorar">acervo</a>
+      <a href="#metodo" id="open-method">método</a>
+    </nav>
+  </header>
+
+  <aside id="card" class="card" hidden>
+    <div class="card-head">
+      <span id="card-line" class="line"></span>
+      <div>
+        <p id="card-name" class="name"></p>
+        <p id="card-headsign" class="headsign"></p>
+      </div>
+      <button id="card-close" type="button" class="close" aria-label="fechar">×</button>
+    </div>
+    <div class="next">
+      <span class="label">próxima parada</span>
+      <strong id="card-next"></strong>
+    </div>
+    <dl class="facts">
+      <div><dt>veículo</dt><dd id="card-vehicle"></dd></div>
+      <div><dt>partida</dt><dd id="card-start"></dd></div>
+      <div><dt>trajeto</dt><dd id="card-progress"></dd></div>
+      <div><dt>GPS</dt><dd id="card-age"></dd></div>
+    </dl>
+    <div class="actions">
+      <button id="follow" type="button" class="action" aria-pressed="false">seguir ônibus</button>
+      <button id="card-line-open" type="button" class="action">ver a linha</button>
+    </div>
+    <ol id="card-stops" class="stops"></ol>
+  </aside>
+
+  <aside id="line-panel" class="card line-panel" hidden>
+    <div class="card-head">
+      <span id="line-badge" class="line"></span>
+      <div>
+        <p id="line-name" class="name"></p>
+        <p id="line-directions" class="headsign"></p>
+      </div>
+      <button id="line-close" type="button" class="close" aria-label="fechar">×</button>
+    </div>
+    <div class="line-body">
+      <p id="line-now" class="label now"></p>
+      <ul id="line-buses" class="line-buses"></ul>
+      <div id="line-charts"></div>
+    </div>
+  </aside>
+
+  <section class="archive">
+    <p class="label">acervo desde {since}</p>
+    <p class="archive-number">{formatInteger(manifest.positions)}</p>
+    <p class="archive-caption">
+      posições de GPS em {manifest.days.length} dias completos, de {formatInteger(manifest.vehicles)} ônibus.
+      <a href="/explorar">Rever qualquer dia →</a>
+    </p>
+  </section>
+
+  <dialog id="metodo" class="method">
+    <h2>Método</h2>
+    <ol>
+      <li>
+        Um coletor próprio, escrito em Go, consulta a posição pública dos ônibus de cada sentido de
+        linha a cada 20 a 60 segundos, respeitando um teto de 4 consultas por segundo, e grava tudo
+        em Postgres com TimescaleDB e PostGIS. Cada consulta é registrada, inclusive as vazias.
+      </li>
+      <li>
+        O mapa reproduz o caminho de cada ônibus com 1,5 minuto de atraso: assim há quase sempre uma
+        leitura de GPS antes e outra depois, e o ônibus anda pelo desenho do trajeto entre duas posições
+        reais, sem estimativa. Leituras que recuam ou saltam mais rápido que 90 km/h são descartadas.
+      </li>
+      <li>
+        Histórico da linha, nos últimos 8 dias: ônibus diferentes vistos em cada hora; partidas da tabela
+        horária vigente em que algum ônibus percorreu ao menos 30% do trajeto; intervalo entre ônibus
+        (mediana do tempo entre passagens consecutivas pelo meio do trajeto, no mesmo sentido); e tempo
+        de viagem (de quando sai dos 5% iniciais a quando chega aos 95% finais do trajeto).
+      </li>
+      <li>
+        A próxima parada é a informada pelo próprio sistema junto com a posição. Paradas e trajetos
+        vêm do catálogo público de cada linha.
+      </li>
+    </ol>
+    <p class="disclaimer">
+      Projeto independente e não oficial, sem vínculo com a Prefeitura, o consórcio ou o aplicativo
+      oficial.
+    </p>
+    <form method="dialog"><button type="submit">fechar</button></form>
+  </dialog>
+
+  <script>
+    import "../scripts/live";
+  </script>
+</Base>
+
+<style>
+  :global(html),
+  :global(body) {
+    height: 100%;
+    overflow: hidden;
+  }
+  #map {
+    position: fixed;
+    inset: 0;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    white-space: nowrap;
+    clip-path: inset(50%);
+  }
+  .label,
+  dt {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .bar {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 10px 8px 16px;
+    background: var(--surface);
+    border-bottom: 3px solid var(--blue);
+    box-shadow: var(--shadow);
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+  .brand {
+    font-weight: 500;
+    color: var(--blue);
+    text-decoration: none;
+    letter-spacing: 0.04em;
+  }
+  .status {
+    flex: 1;
+    margin: 0;
+    color: var(--soft);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+    vertical-align: 1px;
+  }
+  .status:global(.live) .dot {
+    background: var(--sky);
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse {
+    from {
+      box-shadow: 0 0 0 0 rgba(56, 168, 224, 0.6);
+    }
+    to {
+      box-shadow: 0 0 0 8px rgba(56, 168, 224, 0);
+    }
+  }
+  .search input {
+    width: 130px;
+    font: inherit;
+    padding: 8px 10px;
+    min-height: 44px;
+    box-sizing: border-box;
+    border: 1px solid var(--rule);
+    background: var(--background);
+    color: var(--text);
+  }
+  nav {
+    display: flex;
+    gap: 14px;
+  }
+  nav a {
+    color: var(--soft);
+    text-decoration: none;
+    padding: 8px 2px;
+  }
+  nav a:hover {
+    color: var(--blue);
+  }
+
+  .icons {
+    display: flex;
+    border: 1px solid var(--rule);
+  }
+  .icons button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: var(--surface);
+    cursor: pointer;
+    opacity: 0.45;
+  }
+  .icons button[aria-pressed="true"] {
+    background: var(--background);
+    opacity: 1;
+    box-shadow: inset 0 -2px 0 var(--sky);
+  }
+  .icons svg {
+    width: 26px;
+    height: 26px;
+  }
+  .number-icon {
+    padding: 1px 4px;
+    background: var(--blue);
+    color: #fff;
+    font: 700 11px var(--mono);
+    border-bottom: 3px solid var(--sky);
+  }
+  .card {
+    position: fixed;
+    top: 80px;
+    right: 12px;
+    bottom: 12px;
+    width: 340px;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--soft);
+  }
+  .card[hidden] {
+    display: none;
+  }
+  .card-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 16px;
+    border-bottom: 3px solid var(--sky);
+  }
+  .line {
+    min-width: 52px;
+    padding: 8px 6px;
+    background: var(--blue);
+    color: #fff;
+    font-size: 20px;
+    font-weight: 500;
+    text-align: center;
+  }
+  .name {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 19px;
+    line-height: 1.2;
+    color: var(--text);
+  }
+  .headsign {
+    margin: 4px 0 0;
+  }
+  .close {
+    margin-left: auto;
+    width: 44px;
+    height: 44px;
+    font-size: 22px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .next {
+    padding: 14px 16px 6px;
+  }
+  .next strong {
+    display: block;
+    margin-top: 4px;
+    font-family: var(--serif);
+    font-size: 22px;
+    font-weight: 500;
+    color: var(--blue);
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px 16px;
+    margin: 0;
+    padding: 10px 16px 14px;
+  }
+  .facts dd {
+    margin: 2px 0 0;
+    color: var(--text);
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+    margin: 0 16px 12px;
+  }
+  .action {
+    flex: 1;
+    min-height: 44px;
+    font: inherit;
+    border: 1px solid var(--blue);
+    background: var(--surface);
+    color: var(--blue);
+    cursor: pointer;
+  }
+  .action[aria-pressed="true"] {
+    background: var(--blue);
+    color: #fff;
+  }
+  .stops {
+    flex: 1;
+    overflow-y: auto;
+    margin: 0;
+    padding: 4px 16px 16px 34px;
+    border-top: 1px solid var(--rule);
+  }
+  .stops :global(li) {
+    position: relative;
+    padding: 6px 0;
+    font-family: var(--serif);
+    font-size: 15px;
+    color: var(--text);
+    list-style: none;
+  }
+  .stops :global(li)::before {
+    content: "";
+    position: absolute;
+    left: -20px;
+    top: 11px;
+    width: 8px;
+    height: 8px;
+    border: 2px solid var(--blue);
+    border-radius: 50%;
+    background: var(--surface);
+  }
+  .stops :global(li)::after {
+    content: "";
+    position: absolute;
+    left: -15px;
+    top: 23px;
+    bottom: -11px;
+    width: 2px;
+    background: var(--sky);
+  }
+  .stops :global(li:last-child)::after {
+    display: none;
+  }
+  .stops :global(li.passed) {
+    color: var(--muted);
+  }
+  .stops :global(li.passed)::before {
+    border-color: var(--muted);
+  }
+  .stops :global(li.passed)::after {
+    background: var(--rule);
+  }
+  .stops :global(li.next)::before {
+    background: var(--sky);
+    width: 12px;
+    height: 12px;
+    left: -22px;
+    top: 9px;
+  }
+
+  .line-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px 16px 20px;
+  }
+  .now {
+    margin-bottom: 8px;
+  }
+  .line-buses {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin: 0 0 18px;
+    padding: 0;
+    list-style: none;
+  }
+  .line-buses :global(button) {
+    display: grid;
+    width: 100%;
+    overflow: hidden;
+    text-align: left;
+    gap: 1px;
+    min-height: 44px;
+    padding: 6px 10px;
+    font: 12px var(--mono);
+    color: var(--text);
+    background: var(--background);
+    border: 1px solid var(--rule);
+    border-left: 3px solid var(--blue);
+    cursor: pointer;
+  }
+  .line-buses :global(button span),
+  .line-buses :global(small) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .line-buses :global(small) {
+    color: var(--muted);
+    font-size: 11px;
+  }
+  #line-charts :global(.chart) {
+    margin: 0 0 18px;
+  }
+  #line-charts :global(figcaption) {
+    display: grid;
+    gap: 2px;
+    margin-bottom: 4px;
+  }
+  #line-charts :global(figcaption strong) {
+    font: 500 17px var(--serif);
+    color: var(--text);
+  }
+  #line-charts :global(figcaption span) {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  #line-charts :global(svg) {
+    width: 100%;
+    overflow: visible;
+  }
+  #line-charts :global(svg text) {
+    font: 10px var(--mono);
+    fill: var(--muted);
+  }
+  #line-charts :global(.axis) {
+    stroke: var(--rule);
+    stroke-width: 1;
+  }
+  #line-charts :global(.grid) {
+    stroke: var(--rule);
+    stroke-dasharray: 2 3;
+  }
+  #line-charts :global(path.today) {
+    fill: none;
+    stroke: var(--blue);
+    stroke-width: 2;
+    stroke-linejoin: round;
+  }
+  #line-charts :global(path.others) {
+    fill: none;
+    stroke: #b7c3d1;
+    stroke-width: 1;
+  }
+  #line-charts :global(rect.scheduled) {
+    fill: none;
+    stroke: var(--sky);
+    stroke-width: 1;
+  }
+  #line-charts :global(rect.seen) {
+    fill: var(--blue);
+  }
+  #line-charts :global(.legend) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: 11px;
+    color: var(--soft);
+  }
+  #line-charts :global(.key) {
+    display: inline-block;
+    width: 14px;
+    height: 3px;
+    margin-left: 6px;
+  }
+  #line-charts :global(.key.today),
+  #line-charts :global(.key.seen) {
+    background: var(--blue);
+  }
+  #line-charts :global(.key.others) {
+    background: #b7c3d1;
+  }
+  #line-charts :global(.key.scheduled) {
+    height: 8px;
+    border: 1px solid var(--sky);
+  }
+  #line-charts :global(.none) {
+    color: var(--muted);
+  }
+  #line-charts :global(.loading) {
+    color: var(--muted);
+  }
+
+  .archive {
+    position: fixed;
+    left: 12px;
+    bottom: 28px;
+    max-width: 320px;
+    padding: 14px 16px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .archive-number {
+    margin: 4px 0 0;
+    font-family: var(--mono);
+    font-size: 30px;
+    font-weight: 500;
+    color: var(--blue);
+  }
+  .archive-caption {
+    margin: 4px 0 0;
+    font-size: 15px;
+    line-height: 1.4;
+    color: var(--soft);
+  }
+  .archive-caption a {
+    color: var(--blue);
+  }
+
+  .method {
+    max-width: 620px;
+    padding: 24px 28px;
+    border: 0;
+    border-top: 4px solid var(--blue);
+    box-shadow: var(--shadow);
+    font-size: 16px;
+    line-height: 1.55;
+    color: var(--text);
+  }
+  .method::backdrop {
+    background: rgba(13, 27, 46, 0.35);
+  }
+  .method h2 {
+    margin: 0 0 8px;
+    font-weight: 500;
+  }
+  .method ol {
+    padding-left: 20px;
+  }
+  .disclaimer {
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .method button {
+    font: 13px var(--mono);
+    min-height: 44px;
+    padding: 0 18px;
+    border: 1px solid var(--blue);
+    background: var(--surface);
+    color: var(--blue);
+    cursor: pointer;
+  }
+
+  @media (max-width: 700px) {
+    .bar {
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      top: 8px;
+      left: 8px;
+      right: 8px;
+    }
+    .status {
+      order: 9;
+      flex: 1 1 calc(100% - 120px);
+      min-width: 0;
+      font-size: 12px;
+    }
+    .search {
+      flex: 1;
+      min-width: 90px;
+    }
+    .search input {
+      width: 100%;
+      box-sizing: border-box;
+    }
+    .card {
+      top: auto;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: auto;
+      max-height: 52vh;
+    }
+    .line-panel {
+      height: 52vh;
+    }
+    .icons {
+      order: 10;
+    }
+    .card:not([hidden]) ~ .archive {
+      display: none;
+    }
+    .archive {
+      left: 8px;
+      right: 60px;
+      bottom: 24px;
+      padding: 10px 12px;
+    }
+    .archive-number {
+      font-size: 22px;
+    }
+    .archive-caption {
+      font-size: 13px;
+    }
+  }
+</style>

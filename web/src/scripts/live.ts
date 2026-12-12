@@ -1,0 +1,478 @@
+import { MapboxOverlay } from "@deck.gl/mapbox";
+import { IconLayer, PathLayer, ScatterplotLayer } from "@deck.gl/layers";
+import type { PickingInfo } from "@deck.gl/core";
+import { lineChartsHtml } from "../lib/charts";
+import { formatClock, formatInteger } from "../lib/format";
+import {
+  fractionAtTime,
+  playbackDelaySeconds,
+  pointAtFraction,
+  type DayHistory,
+  type LiveVehicle,
+  type Network,
+  type NetworkDirection,
+  type NetworkStop,
+} from "../lib/live";
+import { blue, createBaseMap, setDaylight, sky } from "../lib/map";
+import type { LngLat } from "../lib/trips";
+
+interface Bus {
+  vehicle: LiveVehicle;
+  position: [number, number, number];
+  heading: number;
+  dimmed: boolean;
+}
+
+type IconStyle = "bus" | "number";
+
+const pollIntervalMilliseconds = 10_000;
+const timeZone = "America/Sao_Paulo";
+
+const svgUrl = (svg: string) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+
+const silhouette = svgUrl(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 48 48"><circle cx="24" cy="24" r="17" fill="#fff" stroke="#1446a0" stroke-width="2.5"/><rect x="11" y="16" width="26" height="15" rx="3" fill="#fff" stroke="#1446a0" stroke-width="1.6"/><rect x="11" y="25" width="26" height="6" rx="1" fill="#1446a0"/><path d="M11 25 L37 22 L37 25 Z" fill="#38a8e0"/><rect x="13.5" y="18" width="4.5" height="4" fill="#1446a0" opacity=".75"/><rect x="19.5" y="18" width="4.5" height="4" fill="#1446a0" opacity=".75"/><rect x="25.5" y="18" width="4.5" height="4" fill="#1446a0" opacity=".75"/><rect x="31.5" y="18" width="4" height="6" fill="#1446a0" opacity=".75"/><circle cx="16" cy="31.5" r="2.6" fill="#0d1b2e"/><circle cx="32" cy="31.5" r="2.6" fill="#0d1b2e"/></svg>`,
+);
+const arrow = svgUrl(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 48 48"><path d="M24 0.5 L29.5 7.5 L18.5 7.5 Z" fill="#1446a0" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
+);
+
+const escapeXml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const badges = new Map<string, { id: string; url: string; width: number; height: number }>();
+
+function numberBadge(shortName: string) {
+  const cached = badges.get(shortName);
+  if (cached) return cached;
+  const width = 16 + shortName.length * 10;
+  const height = 26;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width * 2}" height="${height * 2}" viewBox="0 0 ${width} ${height}"><rect x="1.2" y="1.2" width="${width - 2.4}" height="${height - 2.4}" rx="5" fill="#1446a0" stroke="#fff" stroke-width="2.4"/><rect x="2.4" y="${height - 7}" width="${width - 4.8}" height="4.6" fill="#38a8e0"/><text x="${width / 2}" y="16.5" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, monospace" font-weight="700" font-size="14" fill="#fff">${escapeXml(shortName)}</text></svg>`;
+  const badge = { id: `number-${shortName}`, url: svgUrl(svg), width: width * 2, height: height * 2 };
+  badges.set(shortName, badge);
+  return badge;
+}
+
+const map = createBaseMap("map");
+const overlay = new MapboxOverlay({
+  interleaved: false,
+  onClick: (info: PickingInfo<Bus>) => {
+    if (info.object) selectBus(info.object.vehicle.vehicleId);
+    else if (!info.layer) closePanels();
+  },
+  getCursor: ({ isHovering }) => (isHovering ? "pointer" : "grab"),
+  getTooltip: ({ object }: PickingInfo<Bus>) => (object ? `linha ${shortName(object.vehicle.routeId)}` : null),
+});
+map.addControl(overlay);
+
+const element = (id: string) => document.getElementById(id)!;
+const status = element("status");
+const statusText = element("status-text");
+const card = element("card");
+const linePanel = element("line-panel");
+const follow = element("follow") as HTMLButtonElement;
+const search = element("route") as HTMLInputElement;
+
+const parameters = new URLSearchParams(location.search);
+let network: Network | null = null;
+let vehicles: LiveVehicle[] = [];
+let selectedId: string | null = parameters.get("onibus");
+let lineId: number | null = null;
+let following = false;
+let renderedStopsKey = "";
+let failed = false;
+let iconStyle: IconStyle = localStorage.getItem("icon-style") === "number" ? "number" : "bus";
+
+const shortName = (routeId: number) => network?.routes[routeId]?.[0] ?? "?";
+const directionOf = (vehicle: LiveVehicle) => network?.directions[vehicle.tripId];
+const selected = () => vehicles.find((vehicle) => vehicle.vehicleId === selectedId) ?? null;
+const ageSeconds = (vehicle: LiveVehicle) => Math.max(0, Math.round((Date.now() - Date.parse(vehicle.positionAt)) / 1000));
+const localHour = () => {
+  const [hours, minutes] = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .format(new Date())
+    .split(":")
+    .map(Number);
+  return hours + minutes / 60;
+};
+
+function saveToAddress() {
+  const address = new URL(location.href);
+  address.searchParams.delete("onibus");
+  address.searchParams.delete("linha");
+  if (selectedId) address.searchParams.set("onibus", selectedId);
+  else if (lineId !== null) address.searchParams.set("linha", shortName(lineId));
+  history.replaceState(null, "", address);
+}
+
+// Sem a altura do relevo, o ônibus afunda nos morros.
+function lifted([lng, lat]: LngLat): [number, number, number] {
+  return [lng, lat, map.queryTerrainElevation([lng, lat]) ?? 0];
+}
+
+function headingAlong(shape: LngLat[], fraction: number, fallback: number): number {
+  const [lng0, lat0] = pointAtFraction(shape, Math.max(0, fraction - 0.002));
+  const [lng1, lat1] = pointAtFraction(shape, Math.min(1, fraction + 0.002));
+  if (lng0 === lng1 && lat0 === lat1) return fallback;
+  return (Math.atan2((lng1 - lng0) * Math.cos((lat0 * Math.PI) / 180), lat1 - lat0) * 180) / Math.PI;
+}
+
+function placeBus(vehicle: LiveVehicle, seconds: number): { position: [number, number, number]; heading: number } {
+  const shape = directionOf(vehicle)?.shape;
+  if (shape && shape.length > 1) {
+    const fraction = fractionAtTime(vehicle.readings, shape, seconds);
+    if (fraction !== null) {
+      return { position: lifted(pointAtFraction(shape, fraction)), heading: headingAlong(shape, fraction, vehicle.heading) };
+    }
+  }
+  return { position: lifted([vehicle.lng, vehicle.lat]), heading: vehicle.heading };
+}
+
+async function poll() {
+  try {
+    const response = await fetch("/api/live", { cache: "no-store" });
+    if (!response.ok) throw new Error(String(response.status));
+    vehicles = await response.json();
+    failed = false;
+  } catch {
+    failed = true;
+  }
+  if (selectedId && !selected()) {
+    selectedId = null;
+    saveToAddress();
+  }
+  updateStatus();
+  updateCard();
+  updateLineNow();
+}
+
+function updateStatus() {
+  status.classList.toggle("live", !failed && vehicles.length > 0);
+  if (failed) {
+    statusText.textContent = "ao vivo indisponível no momento";
+    return;
+  }
+  statusText.textContent = vehicles.length
+    ? `ao vivo, com 1,5 min de atraso · ${formatInteger(vehicles.length)} ônibus`
+    : "ao vivo · nenhum ônibus circulando agora";
+}
+
+function renderStops(stops: NetworkStop[], next: number | null) {
+  const list = element("card-stops");
+  list.replaceChildren(
+    ...stops.map((stop) => {
+      const item = document.createElement("li");
+      item.textContent = stop.name;
+      if (next !== null && stop.sequence < next) item.className = "passed";
+      if (stop.sequence === next) item.className = "next";
+      return item;
+    }),
+  );
+  list.querySelector(".next")?.scrollIntoView({ block: "center" });
+}
+
+function updateCard() {
+  const vehicle = selected();
+  card.hidden = !vehicle;
+  if (!vehicle) return;
+  const direction = directionOf(vehicle);
+  const stops = direction?.stops ?? [];
+  const nextStop = stops.find((stop) => stop.sequence === vehicle.stopSequence);
+  element("card-line").textContent = shortName(vehicle.routeId);
+  element("card-name").textContent = network?.routes[vehicle.routeId]?.[1] ?? "";
+  element("card-headsign").textContent = direction ? `sentido ${direction.headsign}` : "";
+  element("card-next").textContent = nextStop?.name ?? "—";
+  element("card-vehicle").textContent = vehicle.vehicleId;
+  element("card-start").textContent = formatClock(vehicle.scheduledStart);
+  element("card-progress").textContent = `${vehicle.percentTravelled}%`;
+  element("card-age").textContent = `há ${ageSeconds(vehicle)} s`;
+  const stopsKey = `${vehicle.tripId}:${vehicle.stopSequence}`;
+  if (stopsKey !== renderedStopsKey) {
+    renderedStopsKey = stopsKey;
+    renderStops(stops, vehicle.stopSequence);
+  }
+}
+
+function panelPadding(open: boolean) {
+  const mobile = window.innerWidth <= 700;
+  const panel = card.hidden ? linePanel : card;
+  return {
+    top: mobile ? 90 : 80,
+    left: 0,
+    bottom: open && mobile ? panel.offsetHeight : 0,
+    right: open && !mobile ? panel.offsetWidth + 12 : 0,
+  };
+}
+
+function selectBus(vehicleId: string | null) {
+  selectedId = vehicleId;
+  renderedStopsKey = "";
+  setFollowing(false);
+  const vehicle = selected();
+  if (!vehicle) selectedId = null;
+  linePanel.hidden = vehicle !== null || lineId === null;
+  updateCard();
+  saveToAddress();
+  map.easeTo({
+    padding: panelPadding(Boolean(vehicle)),
+    duration: 900,
+    ...(vehicle && { center: placeBus(vehicle, Date.now() / 1000 - playbackDelaySeconds).position.slice(0, 2) as LngLat, zoom: Math.max(map.getZoom(), 14.5) }),
+  });
+}
+
+function closePanels() {
+  lineId = null;
+  linePanel.hidden = true;
+  search.value = "";
+  selectBus(null);
+}
+
+function setFollowing(value: boolean) {
+  following = value;
+  follow.setAttribute("aria-pressed", String(value));
+  follow.textContent = value ? "seguindo" : "seguir ônibus";
+}
+
+function lineDirections(routeId: number): NetworkDirection[] {
+  return Object.values(network?.directions ?? {}).filter((direction) => direction.routeId === routeId);
+}
+
+function updateLineNow() {
+  if (lineId === null) return;
+  const onLine = vehicles.filter((vehicle) => vehicle.routeId === lineId);
+  element("line-now").textContent = onLine.length ? `${onLine.length} ônibus circulando agora` : "nenhum ônibus circulando agora";
+  element("line-buses").replaceChildren(
+    ...onLine.map((vehicle) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      const direction = directionOf(vehicle);
+      const next = direction?.stops.find((stop) => stop.sequence === vehicle.stopSequence)?.name ?? "";
+      const vehicleText = document.createElement("span");
+      vehicleText.textContent = vehicle.vehicleId;
+      const headsign = document.createElement("span");
+      headsign.textContent = direction ? `→ ${direction.headsign}` : "";
+      const nextStop = document.createElement("small");
+      nextStop.textContent = next;
+      button.append(vehicleText, headsign, nextStop);
+      button.onclick = () => selectBus(vehicle.vehicleId);
+      const item = document.createElement("li");
+      item.append(button);
+      return item;
+    }),
+  );
+}
+
+async function openLine(routeId: number) {
+  if (!network?.routes[routeId]) return;
+  lineId = routeId;
+  selectedId = null;
+  card.hidden = true;
+  linePanel.hidden = false;
+  search.value = shortName(routeId);
+  element("line-badge").textContent = shortName(routeId);
+  element("line-name").textContent = network.routes[routeId][1];
+  element("line-directions").textContent = [...new Set(lineDirections(routeId).map((direction) => direction.headsign))].join(" ⇄ ");
+  element("line-charts").innerHTML = `<p class="loading">carregando o histórico…</p>`;
+  updateLineNow();
+  saveToAddress();
+
+  const points = lineDirections(routeId).flatMap((direction) => direction.shape);
+  if (points.length) {
+    const { bottom, right } = panelPadding(true);
+    const lngs = points.map(([lng]) => lng);
+    const lats = points.map(([, lat]) => lat);
+    map.fitBounds(
+      [
+        [Math.min(...lngs), Math.min(...lats)],
+        [Math.max(...lngs), Math.max(...lats)],
+      ],
+      { padding: { top: 100, left: 40, right, bottom: bottom + 30 }, pitch: 45, duration: 1200 },
+    );
+  }
+
+  try {
+    const response = await fetch(`/api/routes/${routeId}/history`);
+    if (!response.ok) throw new Error(String(response.status));
+    const history: DayHistory[] = await response.json();
+    if (lineId === routeId) element("line-charts").innerHTML = lineChartsHtml(history, Math.floor(localHour()));
+  } catch {
+    if (lineId === routeId) element("line-charts").innerHTML = `<p class="loading">histórico indisponível agora</p>`;
+  }
+}
+
+let shapesKey = "";
+let shapes: LngLat[][] = [];
+
+function highlightedShapes(current: LiveVehicle | null): LngLat[][] {
+  const key = current ? `trip:${current.tripId}` : `line:${lineId}`;
+  if (key !== shapesKey) {
+    shapesKey = key;
+    shapes = current
+      ? [directionOf(current)?.shape].filter((shape): shape is LngLat[] => Boolean(shape))
+      : lineId !== null
+        ? lineDirections(lineId).map((direction) => direction.shape)
+        : [];
+  }
+  return shapes;
+}
+
+function draw() {
+  const seconds = Date.now() / 1000 - playbackDelaySeconds;
+  const current = selected();
+  const buses: Bus[] = vehicles.map((vehicle) => ({
+    vehicle,
+    ...placeBus(vehicle, seconds),
+    dimmed: (current !== null && vehicle !== current) || (lineId !== null && vehicle.routeId !== lineId),
+  }));
+  buses.sort((first, second) => Number(!first.dimmed) - Number(!second.dimmed) || Number(first.vehicle === current) - Number(second.vehicle === current));
+
+  const highlighted = highlightedShapes(current);
+  const stops = current ? (directionOf(current)?.stops ?? []) : [];
+  const bearing = map.getBearing();
+  const size = (bus: Bus) => (bus.vehicle === current ? 44 : 30);
+
+  overlay.setProps({
+    layers: [
+      new PathLayer<LngLat[]>({
+        id: "route-casing",
+        data: highlighted,
+        getPath: (shape) => shape,
+        getColor: [255, 255, 255],
+        widthMinPixels: 9,
+        capRounded: true,
+        jointRounded: true,
+      }),
+      new PathLayer<LngLat[]>({
+        id: "route",
+        data: highlighted,
+        getPath: (shape) => shape,
+        getColor: sky,
+        widthMinPixels: 5,
+        capRounded: true,
+        jointRounded: true,
+      }),
+      new ScatterplotLayer<NetworkStop>({
+        id: "stops",
+        data: stops,
+        getPosition: (stop) => [stop.lng, stop.lat],
+        getFillColor: (stop) => (stop.sequence === current?.stopSequence ? sky : [255, 255, 255]),
+        getLineColor: blue,
+        getRadius: (stop) => (stop.sequence === current?.stopSequence ? 7 : 4),
+        radiusUnits: "pixels",
+        stroked: true,
+        lineWidthMinPixels: 2,
+        updateTriggers: { getFillColor: current?.stopSequence, getRadius: current?.stopSequence },
+      }),
+      new IconLayer<Bus>({
+        id: "bus-arrows",
+        data: buses,
+        iconAtlas: arrow,
+        iconMapping: { arrow: { x: 0, y: 0, width: 96, height: 96, mask: false } },
+        getIcon: () => "arrow",
+        getPosition: (bus) => bus.position,
+        getAngle: (bus) => bearing - bus.heading,
+        getSize: (bus) => size(bus) * (iconStyle === "number" ? 1.55 : 1.12),
+        getColor: (bus) => [255, 255, 255, bus.dimmed ? 60 : 255],
+        sizeUnits: "pixels",
+      }),
+      iconStyle === "number"
+        ? new IconLayer<Bus>({
+            id: "buses-number",
+            data: buses,
+            getIcon: (bus) => numberBadge(shortName(bus.vehicle.routeId)),
+            getPosition: (bus) => bus.position,
+            getSize: (bus) => size(bus) * 0.8,
+            getColor: (bus) => [255, 255, 255, bus.dimmed ? 60 : 255],
+            sizeUnits: "pixels",
+            pickable: true,
+          })
+        : new IconLayer<Bus>({
+            id: "buses-silhouette",
+            data: buses,
+            iconAtlas: silhouette,
+            iconMapping: { bus: { x: 0, y: 0, width: 96, height: 96, mask: false } },
+            getIcon: () => "bus",
+            getPosition: (bus) => bus.position,
+            getSize: size,
+            getColor: (bus) => [255, 255, 255, bus.dimmed ? 60 : 255],
+            sizeUnits: "pixels",
+            pickable: true,
+          }),
+    ],
+  });
+
+  if (following && current) {
+    const bus = buses.find((candidate) => candidate.vehicle === current);
+    if (bus) map.jumpTo({ center: [bus.position[0], bus.position[1]] });
+  }
+  requestAnimationFrame(draw);
+}
+
+function setIconStyle(style: IconStyle) {
+  iconStyle = style;
+  localStorage.setItem("icon-style", style);
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-icon]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.icon === style));
+  }
+}
+
+function openLineFromSearch() {
+  const wanted = search.value.trim().split(" ")[0].toUpperCase();
+  const routeId = Object.entries(network?.routes ?? {}).find(([, [name]]) => name.toUpperCase() === wanted)?.[0];
+  if (routeId) openLine(Number(routeId));
+}
+
+element("card-close").onclick = () => selectBus(null);
+element("line-close").onclick = closePanels;
+element("card-line-open").onclick = () => {
+  const vehicle = selected();
+  if (vehicle) openLine(vehicle.routeId);
+};
+follow.onclick = () => setFollowing(!following);
+search.addEventListener("change", openLineFromSearch);
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-icon]")) {
+  button.onclick = () => setIconStyle(button.dataset.icon as IconStyle);
+}
+setIconStyle(iconStyle);
+map.on("dragstart", () => setFollowing(false));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !(element("metodo") as HTMLDialogElement).open) closePanels();
+});
+element("open-method").onclick = (event) => {
+  event.preventDefault();
+  (element("metodo") as HTMLDialogElement).showModal();
+};
+setInterval(() => {
+  const vehicle = selected();
+  if (vehicle) element("card-age").textContent = `há ${ageSeconds(vehicle)} s`;
+}, 1000);
+
+map.once("load", async () => {
+  setDaylight(map, localHour());
+  setInterval(() => setDaylight(map, localHour()), 60_000);
+  try {
+    const response = await fetch("/api/network");
+    if (!response.ok) throw new Error(String(response.status));
+    network = await response.json();
+  } catch {
+    failed = true;
+    updateStatus();
+    return;
+  }
+  element("lines").replaceChildren(
+    ...Object.values(network!.routes)
+      .sort(([first], [second]) => first.localeCompare(second, "pt-BR", { numeric: true }))
+      .map(([name, longName]) => {
+        const option = document.createElement("option");
+        option.value = name;
+        option.label = longName;
+        return option;
+      }),
+  );
+  await poll();
+  const requestedLine = parameters.get("linha");
+  if (selectedId) selectBus(selectedId);
+  else if (requestedLine) {
+    search.value = requestedLine;
+    openLineFromSearch();
+  }
+  setInterval(poll, pollIntervalMilliseconds);
+  requestAnimationFrame(draw);
+});
