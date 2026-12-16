@@ -83,7 +83,7 @@ make lint      # golangci-lint (gofmt + goimports + regras em collector/.golangc
 make psql      # console SQL do banco de desenvolvimento
 make migration TITLE=create_something
 make api       # API ao vivo em :8080 (só lê o banco; roda ao lado do coletor)
-make web-data  # exporta cada dia completo, o índice e a velocidade (FROM..TO) para web/public/data
+make web-data  # exporta o índice e cada dia completo para web/public/data
 make web       # site (Astro, Node 22 via nvm) em http://localhost:4321, aberto na rede local
 make web-build # site estático em web/dist
 make web-test  # testes do front (vitest)
