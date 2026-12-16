@@ -1,12 +1,7 @@
 ---
-import { readFile } from "node:fs/promises";
 import Base from "../layouts/Base.astro";
-import type { Manifest } from "../lib/trips";
-import { formatInteger, formatNumericDay } from "../lib/format";
 
-const manifest: Manifest = JSON.parse(await readFile("public/data/manifest.json", "utf8"));
-const since = formatNumericDay(manifest.since.slice(0, 10));
-const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatInteger(manifest.positions)} posições de GPS registradas desde ${since}.`;
+const description = "Os ônibus de Florianópolis no mapa, ao vivo, e o histórico do GPS de cada linha.";
 ---
 
 <Base title="Ônibus de Florianópolis ao vivo" description={description}>
@@ -84,12 +79,14 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
 
   <section class="archive">
     <p class="intro">Registro independente do GPS dos ônibus de Florianópolis.</p>
-    <p class="label">acervo desde {since}</p>
-    <p class="archive-number">{formatInteger(manifest.positions)}</p>
-    <p class="archive-caption">
-      posições de GPS em {manifest.days.length} dias completos, de {formatInteger(manifest.vehicles)} ônibus.{" "}
-      <a href="/explorar">Rever qualquer dia →</a>
-    </p>
+    <div id="archive-numbers" hidden>
+      <p class="label">acervo desde <span id="archive-since"></span></p>
+      <p id="archive-positions" class="archive-number"></p>
+      <p class="archive-caption">
+        posições de GPS em <span id="archive-days"></span> dias completos, de <span id="archive-vehicles"></span> ônibus.
+        <a href="/explorar">Rever qualquer dia →</a>
+      </p>
+    </div>
   </section>
 
   <dialog id="metodo" class="method">
@@ -624,6 +621,9 @@ const description = `Os ônibus de Florianópolis no mapa, ao vivo, e ${formatIn
     padding: 14px 16px;
     background: var(--surface);
     box-shadow: var(--shadow);
+  }
+  #archive-numbers[hidden] {
+    display: none;
   }
   .archive-number {
     margin: 4px 0 0;

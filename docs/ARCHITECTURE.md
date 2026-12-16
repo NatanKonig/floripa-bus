@@ -47,7 +47,7 @@ Três princípios que guiam tudo:
 | Fase | Componente                                             | Linguagem          | Status             |
 | ---- | ------------------------------------------------------ | ------------------ | ------------------ |
 | 1    | `collector/`: coleta 24/7                            | Go                 | **feito (v1, local)** |
-| 1    | Deploy Oracle + alerta                                 | Docker             | **próximo (v1.1)**           |
+| 1    | Deploy Oracle + alerta (D18)                           | Docker             | **em andamento (v1.1)**      |
 | 1    | Programado: partidas por sentido (vem no `timetable`) | Go                | **feito (v1, local)**            |
 | 2    | Paradas e trajetos (`trip-details` da API)            | Go                 | **feito (local)**  |
 | 2    | Alertas do operador (`alerts`, a cada 5 min)          | Go                 | **feito (local)**  |
@@ -509,6 +509,27 @@ passou à V-468 em 28/11/2026 sem sair da API). Mapa: prédios 3D desde o zoom d
 relevo da ilha e céu e luz que acompanham a hora do dia. Ícone do ônibus: um
 selo com a silhueta na pintura do sistema (padrão) ou com o número da linha,
 à escolha de quem vê.
+
+**D18. Produção: imagens arm64 no GHCR e Docker Compose na VPS.** Mesmo
+padrão dos outros projetos na VPS ARM (Oracle), atrás do Traefik que já roda
+nela. Mudar a versão de um serviço em `versions.json` na `main` dispara o
+GitHub Actions, que cria a tag `<serviço>-v<versão>` e publica
+`ghcr.io/natankonig/floripabus-{collector,api,web}` para `linux/arm64`. Os
+Dockerfiles compilam no processador do runner (`--platform=$BUILDPLATFORM`:
+Go com `GOARCH`, site estático) e a imagem final só copia arquivos, sem
+emulação. `docker-compose.prod.yml`: Postgres com a imagem fixada na mesma
+versão do desenvolvimento (`pg17.12-ts2.32.2`, para o histórico ser
+restaurado sem conversão), sem porta pública e com credenciais obrigatórias no
+`.env`; coletor; API; e site (nginx). O Traefik roteia `floripabus.natan.cc`
+para o site e `floripabus.natan.cc/api` para a API, então o site fala com a API
+no mesmo endereço, sem CORS. As migrações rodam só no coletor; a API depende
+dele e, se subir antes das tabelas, o `restart` a traz de volta. `make deploy`
+copia o compose para a VPS e faz `pull` + `up -d`. Sem backup externo por ora.
+O acervo (`/data`, de `make web-data`) não entra na imagem: o build no Actions
+não tem banco. O site lê `manifest.json` no navegador e a pasta `data/` da VPS
+é montada no nginx; sem ela, a home mostra só o mapa ao vivo e `/explorar`
+avisa que o acervo ainda não foi publicado. A atualização automática do
+acervo fica para quando os dados retroativos estiverem definidos.
 
 ## Perguntas em aberto (medir, não chutar)
 

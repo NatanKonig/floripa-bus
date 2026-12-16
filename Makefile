@@ -5,8 +5,9 @@ GOOSE := go run github.com/pressly/goose/v3/cmd/goose@v3.30.2
 PSQL = docker compose exec -T postgres psql -U floripa -d floripa_bus -At
 NODE = if [ -s "$$HOME/.nvm/nvm.sh" ]; then . "$$HOME/.nvm/nvm.sh" && nvm use --silent; fi &&
 TEST_DATABASE_URL ?= postgres://floripa:floripa@localhost:5432/floripa_bus_test?sslmode=disable
+DEPLOY_DIR ?= floripabus
 
-.PHONY: up down log psql run api test lint format migration web web-build web-data web-test
+.PHONY: up down log psql run api test lint format migration web web-build web-data web-test deploy
 
 up: ## sobe o Postgres (TimescaleDB + PostGIS) em segundo plano
 	@docker compose up -d postgres
@@ -56,3 +57,9 @@ web-build: ## gera o site estático em web/dist
 
 web-test: ## testes do front
 	@cd web && $(NODE) npx vitest run
+
+deploy: ## atualiza a produção: make deploy DEPLOY_HOST=usuario@vps (imagens do GHCR, .env já na VPS)
+	@test -n "$(DEPLOY_HOST)" || (echo "Informe o servidor: make deploy DEPLOY_HOST=usuario@vps" && exit 1)
+	@ssh $(DEPLOY_HOST) "mkdir -p $(DEPLOY_DIR)"
+	@scp docker-compose.prod.yml $(DEPLOY_HOST):$(DEPLOY_DIR)/docker-compose.yml
+	@ssh $(DEPLOY_HOST) "cd $(DEPLOY_DIR) && docker-compose pull && docker-compose up -d"

@@ -2,7 +2,7 @@ import { MapboxOverlay } from "@deck.gl/mapbox";
 import { IconLayer, PathLayer, ScatterplotLayer } from "@deck.gl/layers";
 import type { PickingInfo } from "@deck.gl/core";
 import { lineChartsHtml } from "../lib/charts";
-import { formatClock, formatInteger } from "../lib/format";
+import { formatClock, formatInteger, formatNumericDay } from "../lib/format";
 import {
   fractionAtTime,
   playbackDelaySeconds,
@@ -14,7 +14,7 @@ import {
   type NetworkStop,
 } from "../lib/live";
 import { blue, createBaseMap, setDaylight, sky } from "../lib/map";
-import type { LngLat } from "../lib/trips";
+import type { LngLat, Manifest } from "../lib/trips";
 
 interface Bus {
   vehicle: LiveVehicle;
@@ -509,6 +509,19 @@ setInterval(() => {
   const vehicle = selected();
   if (vehicle) element("card-age").textContent = `há ${ageSeconds(vehicle)} s`;
 }, 1000);
+
+async function loadArchive() {
+  const response = await fetch("/data/manifest.json");
+  if (!response.ok) return;
+  const manifest: Manifest = await response.json();
+  if (!manifest.days?.length) return;
+  element("archive-since").textContent = formatNumericDay(manifest.since.slice(0, 10));
+  element("archive-positions").textContent = formatInteger(manifest.positions);
+  element("archive-days").textContent = String(manifest.days.length);
+  element("archive-vehicles").textContent = formatInteger(manifest.vehicles);
+  element("archive-numbers").hidden = false;
+}
+loadArchive().catch(() => undefined);
 
 map.once("load", async () => {
   setDaylight(map, localHour());

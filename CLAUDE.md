@@ -87,6 +87,7 @@ make web-data  # exporta o índice e cada dia completo para web/public/data
 make web       # site (Astro, Node 22 via nvm) em http://localhost:4321, aberto na rede local
 make web-build # site estático em web/dist
 make web-test  # testes do front (vitest)
+make deploy DEPLOY_HOST=usuario@vps  # produção: pull das imagens do GHCR e up (D18)
 ```
 
 Camadas: `cmd/collector/main.go` (só monta) → `internal/scheduler` (núcleo:
