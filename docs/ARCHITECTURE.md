@@ -457,16 +457,13 @@ mapa ao vivo (D16); o acervo fica em `/explorar`, que reproduz qualquer dia
 gravado, com dia, hora e linha no endereço (`/explorar?dia=…&hora=…`).
 `make web-data` exporta agregados, nunca o dado bruto: um arquivo por dia
 completo (`days/AAAA-MM-DD.json`, ~7 MB, só os que faltam), um índice com o
-tamanho do acervo (`manifest.json`) e a velocidade por célula (ainda fora da
-tela). Astro 7 exige Node 22 (fixado em `web/.nvmrc`).
+tamanho do acervo (`manifest.json`). O acervo começa no primeiro dia
+completo, 07/12/2026: o coletor entrou no ar em 06/12 às 21h, e esse dia
+parcial fica fora dos dias e dos totais. Astro 7 exige Node 22 (fixado em `web/.nvmrc`).
 Identidade visual: a dos ônibus do sistema, azul e branco. Mapa claro
 (OpenFreeMap positron), ônibus em azul forte (`#1446a0`) com borda branca e a
 faixa azul-clara (`#38a8e0`) como destaque; não usamos as cores por grupo de
 linha da API. O texto descreve os dados, sem julgamento.
-Velocidade por célula: entre duas leituras seguidas do mesmo ônibus,
-distância ao longo do trajeto dividida pelo tempo (velocidade comercial, com
-paradas), atribuída a uma célula de ~250 m e hora; os 3% iniciais e finais do
-trajeto ficam de fora (terminal) e a célula precisa de 15 medidas na hora.
 
 **D16. API ao vivo em Go, `net/http` da stdlib (resolve a D7).** O mapa ao
 vivo precisa da última posição de cada ônibus, e só o nosso banco tem isso de
