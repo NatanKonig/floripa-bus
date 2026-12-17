@@ -1,0 +1,88 @@
+services:
+  postgres:
+    image: timescale/timescaledb-ha:pg17.12-ts2.32.2
+    container_name: floripabus-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?defina POSTGRES_USER no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env (openssl rand -hex 32)}
+      POSTGRES_DB: ${POSTGRES_DB:?defina POSTGRES_DB no .env}
+    volumes:
+      - postgres-data:/home/postgres/pgdata
+    networks:
+      - floripabus-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  collector:
+    image: ghcr.io/natankonig/floripabus-collector:latest
+    container_name: floripabus-collector
+    restart: unless-stopped
+    stop_grace_period: 40s
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@floripabus-postgres:5432/${POSTGRES_DB}?sslmode=disable
+      HEALTHCHECK_URL: ${HEALTHCHECK_URL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - floripabus-net
+
+  api:
+    image: ghcr.io/natankonig/floripabus-api:latest
+    container_name: floripabus-api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@floripabus-postgres:5432/${POSTGRES_DB}?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+      collector:
+        condition: service_started
+    networks:
+      - floripabus-net
+      - proxy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy"
+      - "traefik.http.routers.floripabus-api.rule=Host(`floripabus.natan.cc`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.floripabus-api.entrypoints=websecure"
+      - "traefik.http.routers.floripabus-api.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.floripabus-api.middlewares=floripabus-headers,floripabus-compress"
+      - "traefik.http.services.floripabus-api.loadbalancer.server.port=8080"
+
+  web:
+    image: ghcr.io/natankonig/floripabus-web:latest
+    container_name: floripabus-web
+    restart: unless-stopped
+    volumes:
+      - ./data:/usr/share/nginx/html/data:ro
+    networks:
+      - proxy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy"
+      - "traefik.http.routers.floripabus-web.rule=Host(`floripabus.natan.cc`)"
+      - "traefik.http.routers.floripabus-web.entrypoints=websecure"
+      - "traefik.http.routers.floripabus-web.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.floripabus-web.middlewares=floripabus-headers,floripabus-compress"
+      - "traefik.http.services.floripabus-web.loadbalancer.server.port=8080"
+
+      - "traefik.http.middlewares.floripabus-headers.headers.sslredirect=true"
+      - "traefik.http.middlewares.floripabus-headers.headers.stsincludesubdomains=true"
+      - "traefik.http.middlewares.floripabus-headers.headers.stspreload=true"
+      - "traefik.http.middlewares.floripabus-headers.headers.stsseconds=31536000"
+      - "traefik.http.middlewares.floripabus-compress.compress=true"
+
+networks:
+  floripabus-net:
+    driver: bridge
+  proxy:
+    external: true
+
+volumes:
+  postgres-data:
+    driver: local

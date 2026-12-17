@@ -1,10 +1,10 @@
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { PathLayer, ScatterplotLayer } from "@deck.gl/layers";
 import { TripsLayer } from "@deck.gl/geo-layers";
-import { formatClock, formatInteger, heartbeatPath } from "../lib/format";
+import { formatClock, formatInteger, formatNumericDay, heartbeatPath } from "../lib/format";
 import { blue, createBaseMap, setDaylight, sky } from "../lib/map";
 import { busesByMinute } from "../lib/summary";
-import { buildTrips, positionAt, type DayData, type LngLat, type Trip } from "../lib/trips";
+import { buildTrips, positionAt, type DayData, type LngLat, type Manifest, type Trip } from "../lib/trips";
 
 interface Head {
   position: LngLat;
@@ -172,17 +172,38 @@ function showError() {
 }
 
 const routeOptions = document.getElementById("routes")!;
-const requestedDay = parameters.get("dia");
-const dayExists = [...daySelect.options].some((option) => option.value === requestedDay);
-if (dayExists) daySelect.value = requestedDay!;
 const notice = document.getElementById("notice")!;
-if ((requestedDay && !dayExists) || (parameters.has("hora") && requestedClock === null)) {
-  notice.textContent = requestedDay && !dayExists ? `O dia ${requestedDay} não está no acervo: mostrando o mais recente.` : "Horário inválido no endereço: mostrando 06:00.";
-  notice.hidden = false;
-  setTimeout(() => (notice.hidden = true), 6000);
+
+async function loadManifest(): Promise<boolean> {
+  const response = await fetch("/data/manifest.json").catch(() => null);
+  const manifest: Manifest | null = response?.ok ? await response.json() : null;
+  if (!manifest?.days?.length) {
+    loading.hidden = false;
+    loading.textContent = "O acervo ainda não foi publicado.";
+    return false;
+  }
+  daySelect.replaceChildren(
+    ...[...manifest.days].reverse().map(([day, positions]) => {
+      const option = document.createElement("option");
+      option.value = day;
+      option.textContent = `${formatNumericDay(day)} · ${formatInteger(positions)} posições`;
+      return option;
+    }),
+  );
+  const requestedDay = parameters.get("dia");
+  const dayExists = [...daySelect.options].some((option) => option.value === requestedDay);
+  if (dayExists) daySelect.value = requestedDay!;
+  if ((requestedDay && !dayExists) || (parameters.has("hora") && requestedClock === null)) {
+    notice.textContent = requestedDay && !dayExists ? `O dia ${requestedDay} não está no acervo: mostrando o mais recente.` : "Horário inválido no endereço: mostrando 06:00.";
+    notice.hidden = false;
+    setTimeout(() => (notice.hidden = true), 6000);
+  }
+  return true;
 }
+
 route.value = parameters.get("linha") ?? "";
-setPlaying(playing);
+play.textContent = playing ? "❚❚" : "▶";
+play.setAttribute("aria-label", playing ? "pausar" : "tocar");
 
 play.onclick = () => setPlaying(!playing);
 daySelect.onchange = () => loadDay(daySelect.value).catch(showError);
@@ -197,4 +218,9 @@ route.oninput = () => {
   saveToAddress();
 };
 
-map.once("load", () => loadDay(daySelect.value).then(() => requestAnimationFrame(frame)).catch(showError));
+const manifestLoaded = loadManifest();
+map.once("load", async () => {
+  if (!(await manifestLoaded)) return;
+  await loadDay(daySelect.value).catch(showError);
+  requestAnimationFrame(frame);
+});

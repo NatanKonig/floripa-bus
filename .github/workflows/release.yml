@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "versions.json"
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  detect:
+    name: Detect new versions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      services: ${{ steps.check.outputs.services }}
+      owner_lc: ${{ steps.check.outputs.owner_lc }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check versions and create tags
+        id: check
+        run: |
+          echo "owner_lc=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_OUTPUT
+          services="[]"
+          for SERVICE in collector api web; do
+            VERSION=$(jq -r --arg s "$SERVICE" '.[$s]' versions.json)
+            TAG="${SERVICE}-v${VERSION}"
+            if git rev-parse "$TAG" >/dev/null 2>&1; then
+              echo "Tag $TAG already exists, skipping."
+            else
+              git tag "$TAG"
+              git push origin "$TAG"
+              services=$(echo "$services" | jq -c --arg s "$SERVICE" --arg v "$VERSION" '. + [{service: $s, version: $v}]')
+            fi
+          done
+          echo "services=$services" >> $GITHUB_OUTPUT
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build:
+    name: Build · ${{ matrix.service }}
+    needs: detect
+    if: needs.detect.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve build context
+        id: context
+        run: |
+          case "${{ matrix.service }}" in
+            collector) echo "context=./collector" >> $GITHUB_OUTPUT; echo "file=./collector/Dockerfile" >> $GITHUB_OUTPUT ;;
+            api)       echo "context=./collector" >> $GITHUB_OUTPUT; echo "file=./collector/Dockerfile.api" >> $GITHUB_OUTPUT ;;
+            web)       echo "context=./web" >> $GITHUB_OUTPUT; echo "file=./web/Dockerfile" >> $GITHUB_OUTPUT ;;
+          esac
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ needs.detect.outputs.owner_lc }}/floripabus-${{ matrix.service }}
+          tags: |
+            type=raw,value=v${{ matrix.version }}
+            type=raw,value=latest
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ steps.context.outputs.context }}
+          file: ${{ steps.context.outputs.file }}
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

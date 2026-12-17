@@ -1,11 +1,5 @@
 ---
-import { readFile } from "node:fs/promises";
 import Base from "../layouts/Base.astro";
-import type { Manifest } from "../lib/trips";
-import { formatInteger, formatNumericDay } from "../lib/format";
-
-const manifest: Manifest = JSON.parse(await readFile("public/data/manifest.json", "utf8"));
-const days = [...manifest.days].reverse();
 ---
 
 <Base title="Explorar · ônibus de Florianópolis" description="Todos os ônibus de Florianópolis em qualquer dia e horário registrado, pelo GPS de cada veículo.">
@@ -26,7 +20,6 @@ const days = [...manifest.days].reverse();
       <label>
         <span>dia</span>
         <select id="day">
-          {days.map(([day, positions]) => <option value={day}>{formatNumericDay(day)} · {formatInteger(positions)} posições</option>)}
         </select>
       </label>
       <label>
