@@ -4,12 +4,29 @@ import * as maplibregl from "maplibre-gl";
 export const blue: [number, number, number] = [20, 70, 160];
 export const sky: [number, number, number] = [56, 168, 224];
 
+// Ilha inteira, de Jurerê ao Pântano do Sul.
+const island: maplibregl.LngLatBoundsLike = [
+  [-48.58, -27.84],
+  [-48.36, -27.38],
+];
+
+const locale = {
+  "Map.Title": "Mapa",
+  "AttributionControl.ToggleAttribution": "Mostrar ou esconder créditos",
+  "AttributionControl.MapFeedback": "Corrigir o mapa",
+};
+
 export function createBaseMap(container: string, options: Partial<maplibregl.MapOptions> = {}): maplibregl.Map {
+  // No celular em pé, centro e zoom fixos cortavam o leste da ilha.
+  const view: Partial<maplibregl.MapOptions> =
+    window.innerWidth < 600
+      ? { bounds: island, fitBoundsOptions: { padding: { top: 110, bottom: 130, left: 8, right: 8 } } }
+      : { center: [-48.52, -27.6], zoom: 11.2 };
   const map = new maplibregl.Map({
     container,
     style: "https://tiles.openfreemap.org/styles/positron",
-    center: [-48.52, -27.6],
-    zoom: window.innerWidth < 600 ? 10.3 : 11.2,
+    ...view,
+    locale,
     pitch: 45,
     bearing: -12,
     maxPitch: 75,
@@ -25,21 +42,19 @@ export function createBaseMap(container: string, options: Partial<maplibregl.Map
     map.setPaintProperty("background", "background-color", "#f4f6f7");
     map.setPaintProperty("water", "fill-color", "#cfe1ec");
 
-    map.addSource("terrain", {
+    // Mapterhorn não traz o fundo do mar: com a batimetria do terrarium da AWS,
+    // a água descia em degraus e virava paredões cinza na costa.
+    // O tilejson não diz o zoom máximo: sem ele, o mapa pede o z13 e recebe 404.
+    const elevation: maplibregl.RasterDEMSourceSpecification = {
       type: "raster-dem",
-      tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+      tiles: ["https://tiles.mapterhorn.com/{z}/{x}/{y}.webp"],
       encoding: "terrarium",
-      tileSize: 256,
-      maxzoom: 13,
-      attribution: "Relevo: Mapzen/AWS Terrain Tiles",
-    });
-    map.addSource("hillshade", {
-      type: "raster-dem",
-      tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
-      encoding: "terrarium",
-      tileSize: 256,
-      maxzoom: 13,
-    });
+      tileSize: 512,
+      maxzoom: 12,
+      attribution: '<a href="https://mapterhorn.com/attribution">© Mapterhorn</a>',
+    };
+    map.addSource("terrain", elevation);
+    map.addSource("hillshade", elevation);
     map.addLayer(
       {
         id: "hillshade",

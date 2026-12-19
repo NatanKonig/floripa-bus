@@ -92,3 +92,26 @@ export function pointAtFraction(shape: LngLat[], fraction: number): LngLat {
   const lengths = lengthsOf(shape);
   return pointAtDistance(shape, lengths, fraction * lengths[lengths.length - 1]);
 }
+
+export interface StopGroup {
+  name: string;
+  first: number;
+  last: number;
+  count: number;
+}
+
+// O catálogo repete o nome em paradas seguidas (sete "Avenida Deputado Diomício
+// Freitas" na 461): na lista, viram uma linha só.
+export function groupStops(stops: NetworkStop[]): StopGroup[] {
+  const groups: StopGroup[] = [];
+  for (const stop of stops) {
+    const previous = groups[groups.length - 1];
+    if (previous?.name === stop.name) {
+      previous.last = stop.sequence;
+      previous.count++;
+    } else groups.push({ name: stop.name, first: stop.sequence, last: stop.sequence, count: 1 });
+  }
+  return groups;
+}
+
+export const cleanStopName = (name: string) => name.replace(/\s+/g, " ").trim();

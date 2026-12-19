@@ -4,7 +4,9 @@ import type { PickingInfo } from "@deck.gl/core";
 import { lineChartsHtml } from "../lib/charts";
 import { formatClock, formatInteger, formatNumericDay } from "../lib/format";
 import {
+  cleanStopName,
   fractionAtTime,
+  groupStops,
   playbackDelaySeconds,
   pointAtFraction,
   type DayHistory,
@@ -54,6 +56,8 @@ function numberBadge(shortName: string) {
 const map = createBaseMap("map");
 const overlay = new MapboxOverlay({
   interleaved: false,
+  // Ícone de ~22 px no celular: o toque um pouco fora também seleciona.
+  pickingRadius: 12,
   onClick: (info: PickingInfo<Bus>) => {
     if (dragged) return;
     if (info.object) selectBus(info.object.vehicle.vehicleId);
@@ -140,6 +144,9 @@ async function loadNetwork(): Promise<boolean> {
   } catch {
     return false;
   }
+  for (const direction of Object.values(network!.directions)) {
+    for (const stop of direction.stops) stop.name = cleanStopName(stop.name);
+  }
   element("lines").replaceChildren(
     ...Object.values(network!.routes)
       .sort(([first], [second]) => first.localeCompare(second, "pt-BR", { numeric: true }))
@@ -163,6 +170,7 @@ function showNotice(text: string) {
 let noticeTimer = 0;
 
 async function poll() {
+  const wasFailed = failed;
   if (!network && !(await loadNetwork())) {
     failed = true;
     updateStatus();
@@ -176,6 +184,8 @@ async function poll() {
   } catch {
     failed = true;
   }
+  // O status não é região viva (falaria a cada 10 s); a falha é avisada uma vez.
+  if (failed && !wasFailed) showNotice("Ao vivo indisponível no momento. Tentando de novo a cada 10 s.");
   if (selectedId && !selected()) {
     showNotice(`O ônibus ${selectedId} não está circulando agora.`);
     selectBus(null);
@@ -199,15 +209,22 @@ function updateStatus() {
 function renderStops(stops: NetworkStop[], next: number | null) {
   const list = element("card-stops");
   list.replaceChildren(
-    ...stops.map((stop) => {
+    ...groupStops(stops).map((group) => {
       const item = document.createElement("li");
-      item.textContent = stop.name;
-      if (next !== null && stop.sequence < next) item.className = "passed";
-      if (stop.sequence === next) item.className = "next";
+      item.textContent = group.count > 1 ? `${group.name} · ${group.count} paradas` : group.name;
+      if (next !== null && group.last < next) item.className = "passed";
+      if (next !== null && group.first <= next && next <= group.last) item.className = "next";
       return item;
     }),
   );
-  list.querySelector(".next")?.scrollIntoView({ block: "center" });
+  // Rola só a lista: scrollIntoView rolava o cartão inteiro e escondia o cabeçalho no celular.
+  const nextItem = list.querySelector<HTMLElement>(".next");
+  list.scrollTop = nextItem ? nextItem.offsetTop - list.clientHeight / 2 : 0;
+}
+
+function stopPosition(stops: NetworkStop[], sequence: number | null): string {
+  const index = stops.findIndex((stop) => stop.sequence === sequence);
+  return index === -1 ? "" : `parada ${index + 1} de ${stops.length}`;
 }
 
 function updateCard() {
@@ -221,6 +238,7 @@ function updateCard() {
   element("card-name").textContent = network?.routes[vehicle.routeId]?.[1] ?? "";
   element("card-headsign").textContent = direction ? `sentido ${direction.headsign}` : "";
   element("card-next").textContent = nextStop?.name ?? "—";
+  element("card-next-position").textContent = stopPosition(stops, vehicle.stopSequence);
   element("card-vehicle").textContent = vehicle.vehicleId;
   element("card-start").textContent = formatClock(vehicle.scheduledStart);
   element("card-progress").textContent = `${vehicle.percentTravelled}%`;
@@ -236,17 +254,25 @@ function panelPadding(open: boolean) {
   const mobile = window.innerWidth <= 700;
   const panel = card.hidden ? linePanel : card;
   return {
-    top: mobile ? 90 : 80,
+    top: mobile ? 100 : 80,
     left: 0,
     bottom: open && mobile ? panel.offsetHeight : 0,
     right: open && !mobile ? panel.offsetWidth + 12 : 0,
   };
 }
 
+function setExpanded(panel: HTMLElement, value: boolean) {
+  panel.classList.toggle("expanded", value);
+  const handle = panel.querySelector(".handle")!;
+  handle.setAttribute("aria-expanded", String(value));
+  handle.setAttribute("aria-label", value ? "recolher o painel" : "expandir o painel");
+}
+
 function selectBus(vehicleId: string | null) {
   selectedId = vehicleId;
   renderedStopsKey = "";
   setFollowing(false);
+  setExpanded(card, false);
   const vehicle = selected();
   if (!vehicle) selectedId = null;
   linePanel.hidden = vehicle !== null || lineId === null;
@@ -255,7 +281,7 @@ function selectBus(vehicleId: string | null) {
   map.easeTo({
     padding: panelPadding(Boolean(vehicle)),
     duration: 900,
-    ...(vehicle && { center: placeBus(vehicle, Date.now() / 1000 - playbackDelaySeconds).position.slice(0, 2) as LngLat, zoom: Math.max(map.getZoom(), 14.5) }),
+    ...(vehicle && { center: placeBus(vehicle, Date.now() / 1000 - playbackDelaySeconds).position.slice(0, 2) as LngLat, zoom: Math.max(map.getZoom(), 13.5) }),
   });
 }
 
@@ -291,12 +317,15 @@ function updateLineNow() {
       const button = document.createElement("button");
       button.type = "button";
       const direction = directionOf(vehicle);
-      const next = direction?.stops.find((stop) => stop.sequence === vehicle.stopSequence)?.name ?? "";
+      const stops = direction?.stops ?? [];
+      const next = stops.find((stop) => stop.sequence === vehicle.stopSequence)?.name;
       const headsign = document.createElement("span");
       headsign.textContent = direction ? `→ ${direction.headsign}` : "sentido desconhecido";
       const detail = document.createElement("small");
-      detail.textContent = next ? `próxima: ${next} · veículo ${vehicle.vehicleId}` : `veículo ${vehicle.vehicleId}`;
-      button.append(headsign, detail);
+      detail.textContent = next ? `próxima: ${next} (${stopPosition(stops, vehicle.stopSequence)})` : "";
+      const vehicleLine = document.createElement("small");
+      vehicleLine.textContent = `veículo ${vehicle.vehicleId}`;
+      button.append(headsign, ...(next ? [detail] : []), vehicleLine);
       button.onclick = () => selectBus(vehicle.vehicleId);
       const item = document.createElement("li");
       item.append(button);
@@ -313,6 +342,7 @@ async function openLine(routeId: number) {
   search.setCustomValidity("");
   card.hidden = true;
   linePanel.hidden = false;
+  setExpanded(linePanel, false);
   search.value = shortName(routeId);
   element("line-badge").textContent = shortName(routeId);
   element("line-name").textContent = network.routes[routeId][1];
@@ -378,6 +408,9 @@ function draw() {
   const stops = current ? (directionOf(current)?.stops ?? []) : [];
   const bearing = map.getBearing();
   const size = (bus: Bus) => (bus.vehicle === current ? 44 : 30);
+  const badged = iconStyle === "number" ? spreadBadges(buses) : buses;
+  const withBadge = new Set(badged);
+  const dots = iconStyle === "number" ? buses.filter((bus) => !withBadge.has(bus)) : [];
 
   overlay.setProps({
     layers: [
@@ -411,9 +444,23 @@ function draw() {
         lineWidthMinPixels: 2,
         updateTriggers: { getFillColor: current?.stopSequence, getRadius: current?.stopSequence },
       }),
+      new ScatterplotLayer<Bus>({
+        id: "buses-dot",
+        data: dots,
+        getPosition: (bus) => bus.position,
+        getFillColor: (bus) => [...blue, bus.dimmed ? 60 : 255],
+        getLineColor: (bus) => [255, 255, 255, bus.dimmed ? 60 : 255],
+        getRadius: 5,
+        radiusUnits: "pixels",
+        stroked: true,
+        lineWidthMinPixels: 1.5,
+        pickable: true,
+        // Sem teste de profundidade: os selos, desenhados depois, ficam por cima dos pontos.
+        parameters: { depthCompare: "always", depthWriteEnabled: false },
+      }),
       new IconLayer<Bus>({
         id: "bus-arrows",
-        data: buses,
+        data: badged,
         iconAtlas: arrow,
         iconMapping: { arrow: { x: 0, y: 0, width: 96, height: 96, mask: false } },
         getIcon: () => "arrow",
@@ -426,7 +473,7 @@ function draw() {
       iconStyle === "number"
         ? new IconLayer<Bus>({
             id: "buses-number",
-            data: buses,
+            data: badged,
             getIcon: (bus) => numberBadge(shortName(bus.vehicle.routeId)),
             getPosition: (bus) => bus.position,
             getSize: (bus) => size(bus) * 0.8,
@@ -456,6 +503,38 @@ function draw() {
   requestAnimationFrame(draw);
 }
 
+// Modo número: selos que se cobririam na tela viram um ponto. Os ônibus vêm
+// ordenados do menos ao mais importante, então o selecionado e os da linha
+// aberta ganham o selo primeiro.
+function spreadBadges(buses: Bus[]): Bus[] {
+  const height = 26;
+  // Largura do selo na tela, como em numberBadge, na escala de getSize.
+  const width = (bus: Bus) => ((16 + shortName(bus.vehicle.routeId).length * 10) * 24) / 26 + 4;
+  const cellWidth = 80;
+  const cells = new Map<string, { x: number; y: number; width: number }[]>();
+  const shown: Bus[] = [];
+  for (let index = buses.length - 1; index >= 0; index--) {
+    const bus = buses[index];
+    const { x, y } = map.project([bus.position[0], bus.position[1]]);
+    const badge = { x, y, width: width(bus) };
+    const column = Math.floor(x / cellWidth);
+    const row = Math.floor(y / height);
+    let overlaps = false;
+    for (let dx = -1; dx <= 1 && !overlaps; dx++) {
+      for (let dy = -1; dy <= 1 && !overlaps; dy++) {
+        overlaps = (cells.get(`${column + dx}:${row + dy}`) ?? []).some(
+          (other) => Math.abs(other.x - x) < (other.width + badge.width) / 2 && Math.abs(other.y - y) < height,
+        );
+      }
+    }
+    if (overlaps) continue;
+    const key = `${column}:${row}`;
+    cells.set(key, [...(cells.get(key) ?? []), badge]);
+    shown.push(bus);
+  }
+  return shown.reverse();
+}
+
 function setIconStyle(style: IconStyle) {
   iconStyle = style;
   localStorage.setItem("icon-style", style);
@@ -481,7 +560,28 @@ element("card-line-open").onclick = () => {
   const vehicle = selected();
   if (vehicle) openLine(vehicle.routeId);
 };
-follow.onclick = () => setFollowing(!following);
+follow.onclick = () => {
+  setFollowing(!following);
+  if (following) map.easeTo({ zoom: Math.max(map.getZoom(), 15.5), duration: 600 });
+};
+for (const panel of [card, linePanel]) {
+  const handle = panel.querySelector<HTMLButtonElement>(".handle")!;
+  let startY = 0;
+  let swiped = false;
+  handle.onclick = () => {
+    if (!swiped) setExpanded(panel, !panel.classList.contains("expanded"));
+    swiped = false;
+  };
+  const head = panel.querySelector<HTMLElement>(".card-head")!;
+  for (const area of [handle, head]) {
+    area.addEventListener("pointerdown", (event) => (startY = event.clientY));
+    area.addEventListener("pointerup", (event) => {
+      const moved = event.clientY - startY;
+      swiped = Math.abs(moved) > 30;
+      if (swiped) setExpanded(panel, moved < 0);
+    });
+  }
+}
 search.addEventListener("change", openLineFromSearch);
 search.addEventListener("input", () => search.setCustomValidity(""));
 element("line-more").onclick = () => {
@@ -512,6 +612,8 @@ document.addEventListener("keydown", (event) => {
 for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href="#metodo"]')) {
   link.onclick = (event) => {
     event.preventDefault();
+    const menu = element("menu");
+    if (menu.matches(":popover-open")) menu.hidePopover();
     (element("metodo") as HTMLDialogElement).showModal();
   };
 }
@@ -534,6 +636,8 @@ async function loadArchive() {
 loadArchive().catch(() => undefined);
 
 map.once("load", async () => {
+  // O mapa já recebe o foco pelo canvas do MapLibre; o do deck.gl só repetiria a parada.
+  map.getContainer().querySelector("#deckgl-overlay")?.setAttribute("tabindex", "-1");
   setDaylight(map, localHour());
   setInterval(() => setDaylight(map, localHour()), 60_000);
   if (location.hash === "#metodo") (element("metodo") as HTMLDialogElement).showModal();
