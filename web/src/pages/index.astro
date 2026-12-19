@@ -27,8 +27,8 @@ const description = "Os ônibus de Florianópolis no mapa, ao vivo, e o históri
       </button>
     </div>
     <nav>
-      <a href="/explorar">acervo</a>
-      <a href="#metodo" id="open-method">método</a>
+      <a href="/explorar/">acervo</a>
+      <a href="#metodo">método</a>
     </nav>
   </header>
 
@@ -84,9 +84,10 @@ const description = "Os ônibus de Florianópolis no mapa, ao vivo, e o históri
       <p id="archive-positions" class="archive-number"></p>
       <p class="archive-caption">
         posições de GPS em <span id="archive-days"></span> dias completos, de <span id="archive-vehicles"></span> ônibus.
-        <a href="/explorar">Rever qualquer dia →</a>
+        <a href="/explorar/">Rever qualquer dia →</a>
       </p>
     </div>
+    <a href="#metodo" class="how">Como funciona →</a>
   </section>
 
   <dialog id="metodo" class="method">
@@ -624,6 +625,13 @@ const description = "Os ônibus de Florianópolis no mapa, ao vivo, e o históri
   }
   #archive-numbers[hidden] {
     display: none;
+  }
+  #archive-numbers:not([hidden]) + .how {
+    display: none;
+  }
+  .how {
+    font-size: 15px;
+    color: var(--blue);
   }
   .archive-number {
     margin: 4px 0 0;
