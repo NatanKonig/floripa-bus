@@ -41,6 +41,7 @@ export interface DayHistory {
   headwayMinutes: (number | null)[];
   tripMinutes: (number | null)[];
   timetableSince?: string;
+  complete: boolean;
 }
 
 export const playbackDelaySeconds = 90;

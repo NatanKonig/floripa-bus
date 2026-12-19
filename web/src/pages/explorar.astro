@@ -81,8 +81,14 @@ import Base from "../layouts/Base.astro";
     border: 1px solid var(--blue);
     cursor: pointer;
   }
+  #loading a {
+    display: inline-block;
+    padding: 12px 0;
+    color: var(--blue);
+  }
   #loading[hidden],
-  .notice[hidden] {
+  .notice[hidden],
+  .panel[hidden] {
     display: none;
   }
   #loading.error {

@@ -19,6 +19,9 @@ type DayHistory struct {
 	Trip      [24]*float64 `json:"tripMinutes"`
 	// Início da tabela horária usada nas programadas, AAAA-MM-DD.
 	TimetableSince string `json:"timetableSince,omitempty"`
+	// Coleta com consulta bem-sucedida em todas as 24 horas: só esses dias
+	// entram na comparação.
+	Complete bool `json:"complete"`
 }
 
 func LastDays(now time.Time, count int) []time.Time {
@@ -29,12 +32,14 @@ func LastDays(now time.Time, count int) []time.Time {
 	return days
 }
 
-func BuildHistory(metrics []HourlyMetric, days []time.Time, scheduled func(time.Time) ([24]int, *time.Time)) []DayHistory {
+// collectedHours: horas locais com consulta bem-sucedida, por dia AAAA-MM-DD.
+func BuildHistory(metrics []HourlyMetric, days []time.Time, collectedHours map[string]int, scheduled func(time.Time) ([24]int, *time.Time)) []DayHistory {
 	history := make([]DayHistory, len(days))
 	byDay := map[string]*DayHistory{}
 	for index, day := range days {
 		counts, since := scheduled(day)
-		history[index] = DayHistory{Day: day.Format(time.DateOnly), Scheduled: counts}
+		key := day.Format(time.DateOnly)
+		history[index] = DayHistory{Day: key, Scheduled: counts, Complete: collectedHours[key] == 24}
 		if since != nil {
 			history[index].TimetableSince = since.Format(time.DateOnly)
 		}
