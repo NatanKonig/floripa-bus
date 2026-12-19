@@ -178,8 +178,13 @@ async function loadManifest(): Promise<boolean> {
   const response = await fetch("/data/manifest.json").catch(() => null);
   const manifest: Manifest | null = response?.ok ? await response.json() : null;
   if (!manifest?.days?.length) {
+    document.getElementById("panel")!.hidden = true;
+    const live = document.createElement("a");
+    live.href = "/";
+    live.textContent = "← ver o mapa ao vivo";
+    loading.replaceChildren("O acervo ainda não foi publicado. ", live);
+    loading.classList.add("error");
     loading.hidden = false;
-    loading.textContent = "O acervo ainda não foi publicado.";
     return false;
   }
   daySelect.replaceChildren(

@@ -501,10 +501,12 @@ map.getCanvasContainer().addEventListener("pointerdown", () => (dragged = false)
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !(element("metodo") as HTMLDialogElement).open) closePanels();
 });
-element("open-method").onclick = (event) => {
-  event.preventDefault();
-  (element("metodo") as HTMLDialogElement).showModal();
-};
+for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href="#metodo"]')) {
+  link.onclick = (event) => {
+    event.preventDefault();
+    (element("metodo") as HTMLDialogElement).showModal();
+  };
+}
 setInterval(() => {
   const vehicle = selected();
   if (vehicle) element("card-age").textContent = `há ${ageSeconds(vehicle)} s`;

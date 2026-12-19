@@ -1,0 +1,46 @@
+---
+import Base from "../layouts/Base.astro";
+---
+
+<Base title="Página não encontrada · floripa-bus" description="Este endereço não existe no floripa-bus.">
+  <main>
+    <p class="code">404</p>
+    <h1>Página não encontrada</h1>
+    <p>Este endereço não existe aqui.</p>
+    <nav>
+      <a href="/">← mapa ao vivo</a>
+      <a href="/explorar/">acervo</a>
+    </nav>
+  </main>
+</Base>
+
+<style>
+  main {
+    max-width: 520px;
+    margin: 18vh auto 0;
+    padding: 0 24px;
+  }
+  .code {
+    margin: 0;
+    font: 500 14px var(--mono);
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+  h1 {
+    margin: 6px 0 8px;
+    font-weight: 500;
+    color: var(--blue);
+  }
+  nav {
+    display: flex;
+    gap: 24px;
+    margin-top: 24px;
+    font-family: var(--mono);
+  }
+  nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--blue);
+  }
+</style>
