@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fractionAtTime, pointAtFraction } from "./live";
+import { cleanStopName, fractionAtTime, groupStops, pointAtFraction, type NetworkStop } from "./live";
 import { metersPerDegree, type LngLat, type Reading } from "./trips";
 
 describe("fractionAtTime", () => {
@@ -37,4 +37,21 @@ describe("pointAtFraction", () => {
       expect(got[1]).toBeCloseTo(want[1]);
     });
   }
+});
+
+describe("groupStops", () => {
+  const stop = (sequence: number, name: string): NetworkStop => ({ sequence, name, lng: 0, lat: 0 });
+  it("junta só paradas seguidas com o mesmo nome", () => {
+    const got = groupStops([stop(1, "Terminal"), stop(2, "Avenida"), stop(3, "Avenida"), stop(4, "Praça"), stop(5, "Avenida")]);
+    expect(got).toEqual([
+      { name: "Terminal", first: 1, last: 1, count: 1 },
+      { name: "Avenida", first: 2, last: 3, count: 2 },
+      { name: "Praça", first: 4, last: 4, count: 1 },
+      { name: "Avenida", first: 5, last: 5, count: 1 },
+    ]);
+  });
+});
+
+describe("cleanStopName", () => {
+  it("tira espaço duplo e das pontas", () => expect(cleanStopName("  Rodovia  SC 401 ")).toBe("Rodovia SC 401"));
 });
