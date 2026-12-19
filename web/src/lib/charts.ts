@@ -60,8 +60,12 @@ function chartFrame(
   const targets = Array.from(
     { length: 24 },
     (_, hour) =>
-      `<rect x="${(hour / 24) * chartWidth}" y="0" width="${chartWidth / 24}" height="${chartHeight}" fill="transparent"><title>${hover(hour)}</title></rect>`,
+      `<rect class="target" data-hour="${hour}" x="${(hour / 24) * chartWidth}" y="0" width="${chartWidth / 24}" height="${chartHeight}"><title>${hover(hour)}</title></rect>`,
   ).join("");
+  const numbers = Array.from({ length: 24 }, (_, hour) => hover(hour))
+    .filter((text) => /\d/.test(text.replace(/^\d+h/, "")))
+    .map((text) => `<li>${text}</li>`)
+    .join("");
   return `<figure class="chart"><figcaption><strong>${title}</strong><span>${note}</span></figcaption>
     <svg viewBox="-2 -12 ${chartWidth + 4} ${chartHeight + 30}" role="img" aria-label="${title}">
       <line class="axis" x1="0" x2="${chartWidth}" y1="${chartHeight}" y2="${chartHeight}"/>
@@ -70,7 +74,9 @@ function chartFrame(
       ${body}
       <line class="now" x1="${nowX}" x2="${nowX}" y1="-4" y2="${chartHeight}"/><text class="now" x="${nowX + 3}" y="-3">agora</text>
       ${ticks}${targets}
-    </svg><p class="legend">${legend}</p></figure>`;
+    </svg><p class="legend">${legend}</p>
+    <p class="readout" aria-live="polite">toque ou clique numa hora para ver os números</p>
+    ${numbers ? `<details><summary>ver números</summary><ul>${numbers}</ul></details>` : ""}</figure>`;
 }
 
 const previousLabel = {
@@ -82,8 +88,9 @@ const previousLabel = {
 export function lineChartsHtml(history: DayHistory[], nowHour: number): string {
   const today = history[history.length - 1];
   // Sábado com sábado, dia útil com dia útil: misturar mostraria diferença de tabela, não do dia.
+  // Dia de coleta parcial puxaria a mediana para zero nas horas sem consulta.
   const kind = dayKind(today.day);
-  const others = history.slice(0, -1).filter((day) => dayKind(day.day) === kind && day.buses.some((count) => count > 0));
+  const others = history.slice(0, -1).filter((day) => dayKind(day.day) === kind && day.complete);
   // A hora em curso ainda não terminou: contada, pareceria uma queda.
   const completeHours = <T,>(values: T[]) => values.map((value, hour) => (hour < nowHour ? value : null));
   const [onePrevious, manyPrevious, kindName] = previousLabel[kind];
@@ -91,7 +98,7 @@ export function lineChartsHtml(history: DayHistory[], nowHour: number): string {
     `<span class="key today"></span>hoje` +
     (others.length
       ? `<span class="key others"></span>${others.length === 1 ? `o ${onePrevious}` : `${others.length} ${manyPrevious}`}`
-      : `<span class="none">ainda sem outro ${kindName} gravado para comparar</span>`);
+      : `<span class="none">ainda sem outro ${kindName} completo gravado para comparar</span>`);
 
   const comparison = (title: string, note: string, unit: string, pick: (day: DayHistory) => (number | null)[]) => {
     const todayValues = completeHours(pick(today));
@@ -134,7 +141,7 @@ export function lineChartsHtml(history: DayHistory[], nowHour: number): string {
       ? " Nenhuma viagem desta linha teve GPS registrado hoje: a tabela pode ter sido substituída por outra linha."
       : "";
   return (
-    comparison("Ônibus em circulação", "ônibus diferentes vistos em cada hora", "", (day) => day.buses) +
+    comparison("Ônibus diferentes por hora", "quantos ônibus diferentes rodaram em cada hora, não quantos estão na rua agora", "", (day) => day.buses) +
     chartFrame(
       "Viagens de hoje",
       scheduledSoFar

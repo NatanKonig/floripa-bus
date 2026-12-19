@@ -488,7 +488,12 @@ mostra o instante de 90 s atrás, interpolando entre duas leituras reais: todo
 explorador). O atraso fica escrito na tela. `GET /api/routes/{id}/history`
 resume as últimas 3 semanas da linha por hora, sem dado bruto, e o site
 compara hoje só com dias do mesmo tipo (útil, sábado ou domingo), que têm a
-mesma tabela: ônibus diferentes; viagens vistas (sentido × partida, datadas
+mesma tabela, e com coleta completa: cada dia vem com `complete`, verdadeiro
+se houve consulta bem-sucedida em todas as 24 horas. Dia de coleta parcial
+(06/12/2026 começou às 21h) puxava a mediana para zero; dia com o serviço
+parado (greve de 15 e 16/12/2026) entra, porque é dado real e a mediana de ~10
+dias quase não se move. A cobertura lê a tabela `poll` (~2 s para 3 semanas) e
+a API a guarda por dia local. Métricas: ônibus diferentes; viagens vistas (sentido × partida, datadas
 pelo instante da partida, para a viagem que cruza a meia-noite não virar
 duas) contra as
 programadas pelo calendário vigente (a mesma regra do coletor, §5.1;

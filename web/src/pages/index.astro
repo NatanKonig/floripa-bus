@@ -117,7 +117,9 @@ const description = "Os ônibus de Florianópolis no mapa, ao vivo, e o históri
         registrado não quer dizer que não rodou: o aparelho pode estar desligado); intervalo entre ônibus
         (mediana do tempo entre passagens consecutivas pelo meio do trajeto, no mesmo sentido); e tempo
         de viagem (de quando sai dos 5% iniciais, passando pelo meio, a quando chega aos 95% finais).
-        Ao passar o mouse, cada hora mostra o valor de hoje e a mediana dos dias anteriores.
+        Só entram na comparação dias com coleta em todas as 24 horas; dias com o serviço parado, como
+        os de greve, entram, porque são dado real. Tocando ou clicando numa hora, o gráfico mostra o
+        valor de hoje e a mediana dos dias anteriores; "ver números" lista todas as horas.
       </li>
       <li>
         A próxima parada é a informada pelo próprio sistema junto com a posição. Paradas e trajetos
@@ -612,6 +614,35 @@ const description = "Os ônibus de Florianópolis no mapa, ao vivo, e o históri
   }
   #line-charts :global(.loading) {
     color: var(--muted);
+  }
+  #line-charts :global(rect.target) {
+    fill: transparent;
+    cursor: pointer;
+  }
+  #line-charts :global(rect.target.picked) {
+    fill: rgba(56, 168, 224, 0.22);
+  }
+  #line-charts :global(.readout) {
+    min-height: 1.4em;
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--text);
+  }
+  #line-charts :global(details) {
+    margin-top: 4px;
+    font-size: 12px;
+  }
+  #line-charts :global(summary) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--blue);
+    cursor: pointer;
+  }
+  #line-charts :global(details ul) {
+    margin: 0;
+    padding-left: 16px;
+    color: var(--soft);
   }
 
   .archive {

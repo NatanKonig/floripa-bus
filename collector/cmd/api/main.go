@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // a imagem final não tem o banco de fusos do sistema
@@ -83,6 +84,26 @@ func run() error {
 		_ = json.NewEncoder(writer).Encode(vehicles)
 	})
 
+	var coverage struct {
+		sync.Mutex
+		today string
+		hours map[string]int
+	}
+	// Dia passado não muda: a cobertura é lida uma vez por dia local, não a cada pedido.
+	collectedHours := func(ctx context.Context, days []time.Time) (map[string]int, error) {
+		coverage.Lock()
+		defer coverage.Unlock()
+		today := days[len(days)-1].Format(time.DateOnly)
+		if coverage.today != today {
+			hours, err := repository.CollectedHours(ctx, days[0], days[len(days)-1].AddDate(0, 0, 1))
+			if err != nil {
+				return nil, err
+			}
+			coverage.today, coverage.hours = today, hours
+		}
+		return coverage.hours, nil
+	}
+
 	mux.HandleFunc("GET /api/routes/{routeId}/history", func(writer http.ResponseWriter, request *http.Request) {
 		routeID, err := strconv.ParseInt(request.PathValue("routeId"), 10, 64)
 		if err != nil {
@@ -96,9 +117,15 @@ func run() error {
 			http.Error(writer, "erro ao ler histórico", http.StatusInternalServerError)
 			return
 		}
+		hours, err := collectedHours(request.Context(), days)
+		if err != nil {
+			slog.Error("ler cobertura", "error", err)
+			http.Error(writer, "erro ao ler histórico", http.StatusInternalServerError)
+			return
+		}
 		writer.Header().Set("Content-Type", "application/json")
 		writer.Header().Set("Cache-Control", "max-age=60")
-		_ = json.NewEncoder(writer).Encode(domain.BuildHistory(metrics, days, func(day time.Time) ([24]int, *time.Time) {
+		_ = json.NewEncoder(writer).Encode(domain.BuildHistory(metrics, days, hours, func(day time.Time) ([24]int, *time.Time) {
 			return schedule.DeparturesByHour(routeID, day), schedule.TimetableSince(routeID, day)
 		}))
 	})

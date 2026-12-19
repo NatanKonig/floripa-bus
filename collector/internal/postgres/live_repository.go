@@ -215,6 +215,31 @@ func (repository *LiveRepository) Timetable(ctx context.Context) (domain.Timetab
 	return timetable, nil
 }
 
+// CollectedHours conta, por dia local AAAA-MM-DD, as horas com ao menos uma
+// consulta bem-sucedida.
+func (repository *LiveRepository) CollectedHours(ctx context.Context, from, to time.Time) (map[string]int, error) {
+	var rows []struct {
+		Day   string
+		Hours int
+	}
+	err := repository.database.WithContext(ctx).Raw(`
+		SELECT to_char(polled_at AT TIME ZONE @zone, 'YYYY-MM-DD') AS day,
+			count(DISTINCT extract(hour FROM polled_at AT TIME ZONE @zone))::int AS hours
+		FROM poll
+		WHERE http_status = 200 AND polled_at >= @from AND polled_at < @to
+		GROUP BY 1`,
+		map[string]any{"from": from, "to": to, "zone": domain.TimeZone}).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("ler cobertura da coleta: %w", err)
+	}
+	hours := make(map[string]int, len(rows))
+	for _, row := range rows {
+		hours[row.Day] = row.Hours
+	}
+	return hours, nil
+}
+
 // RouteHistory calcula as métricas da D17 por dia e hora local.
 func (repository *LiveRepository) RouteHistory(ctx context.Context, routeID int64, from, to time.Time) ([]domain.HourlyMetric, error) {
 	var metrics []domain.HourlyMetric
