@@ -488,6 +488,14 @@ element("line-more").onclick = () => {
   showAllBuses = !showAllBuses;
   updateLineNow();
 };
+element("line-charts").addEventListener("click", (event) => {
+  const target = (event.target as Element).closest("rect[data-hour]");
+  const figure = target?.closest("figure");
+  if (!target || !figure) return;
+  figure.querySelector(".picked")?.classList.remove("picked");
+  target.classList.add("picked");
+  figure.querySelector(".readout")!.textContent = target.querySelector("title")!.textContent;
+});
 element("status-info").onclick = () => (element("metodo") as HTMLDialogElement).showModal();
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-icon]")) {
   button.onclick = () => setIconStyle(button.dataset.icon as IconStyle);

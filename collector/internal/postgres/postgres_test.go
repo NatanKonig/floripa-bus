@@ -322,6 +322,34 @@ func TestLiveRepository(t *testing.T) {
 	}
 }
 
+func TestCollectedHours(t *testing.T) {
+	database := newTestDatabase(t)
+	location := mustLocation(t)
+	poll := func(at time.Time, status int) {
+		t.Helper()
+		if err := database.Exec("INSERT INTO poll (polled_at, trip_id, http_status, vehicle_count, latency_ms) VALUES (?, 1, ?, 0, 1)", at, status).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	full := time.Date(2026, 12, 7, 0, 10, 0, 0, location)
+	for hour := range 24 {
+		poll(full.Add(time.Duration(hour)*time.Hour), 200)
+	}
+	partial := time.Date(2026, 12, 6, 21, 0, 0, 0, location)
+	poll(partial, 200)
+	poll(partial.Add(time.Hour), 200)
+	poll(partial.Add(2*time.Hour), 500) // 23h só com erro: não conta
+
+	got, err := NewLiveRepository(database).CollectedHours(t.Context(), time.Date(2026, 12, 6, 0, 0, 0, 0, location), time.Date(2026, 12, 8, 0, 0, 0, 0, location))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"2026-12-06": 2, "2026-12-07": 24}
+	if len(got) != len(want) || got["2026-12-06"] != want["2026-12-06"] || got["2026-12-07"] != want["2026-12-07"] {
+		t.Errorf("CollectedHours() = %v, esperado %v (dia local, só consultas 200)", got, want)
+	}
+}
+
 func mustLocation(t *testing.T) *time.Location {
 	t.Helper()
 	location, err := time.LoadLocation(domain.TimeZone)

@@ -51,7 +51,9 @@ func TestBuildHistory(t *testing.T) {
 		return counts, &since
 	}
 
-	got := BuildHistory(metrics, days, scheduled)
+	collectedHours := map[string]int{"2026-12-11": 24, "2026-12-12": 15}
+
+	got := BuildHistory(metrics, days, collectedHours, scheduled)
 
 	if len(got) != 2 || got[0].Day != "2026-12-11" || got[1].Day != "2026-12-12" {
 		t.Fatalf("dias = %+v, esperado 11 e 12/12 em ordem", got)
@@ -61,6 +63,9 @@ func TestBuildHistory(t *testing.T) {
 	}
 	if got[0].Headway[9] == nil || *got[0].Headway[9] != 12.5 || got[0].Trip[9] == nil || *got[0].Trip[9] != 48 {
 		t.Errorf("11/12 às 9h = intervalo %v, viagem %v; esperado 12,5 e 48", got[0].Headway[9], got[0].Trip[9])
+	}
+	if !got[0].Complete || got[1].Complete {
+		t.Errorf("Complete = %v e %v, esperado 11/12 completo (24 h) e 12/12 não (15 h)", got[0].Complete, got[1].Complete)
 	}
 	if got[1].TimetableSince != "2026-01-10" {
 		t.Errorf("TimetableSince = %q, esperado 2026-01-10", got[1].TimetableSince)
